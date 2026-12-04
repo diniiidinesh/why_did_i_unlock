@@ -43,12 +43,22 @@ enum IntentKind { intent, noIntent }
 enum IntentSource { preset, custom }
 
 /// Lifecycle of a declared intent row, added in schema v2 (see
-/// docs/DATA_MODEL.md §4). `open` = declared but not yet dismissed; `done` =
-/// dismissed normally; `abandoned` = swept from a lingering `open` row on
+/// docs/DATA_MODEL.md §4). `open` = declared but not yet resolved; `done` =
+/// marked done by the user; `abandoned` = the user consciously moved on to a
+/// new intent while this one was still open (written by
+/// [IntentStore.markIntentAbandoned] — the outstanding-intent prompt's
+/// "replace" path); `lost` = swept from a lingering `open` row on
 /// background-engine start (the bubble is gone — the process that would have
-/// dismissed it died). `noIntent` rows go straight to `done` — there is no
+/// resolved it died). `noIntent` rows go straight to `done` — there is no
 /// intermediate state for an atomic admission.
-enum IntentStatus { open, done, abandoned }
+///
+/// **Schema v3 renamed, not extended (2026-12-04):** before v3, `abandoned`
+/// meant what `lost` means now. The v3 migration rewrites every historical
+/// `abandoned` row to `lost`, so in the DB the two meanings never mix — but
+/// CSV exports produced before the v3 cutover still use the old meaning. See
+/// docs/DATA_MODEL.md §12 and
+/// docs/erd/outstanding-intent-prompt-2026-08-15.md §4c.
+enum IntentStatus { open, done, abandoned, lost }
 
 /// Why a given unlock did NOT show a prompt (or the special-cased "shown but
 /// unusual" values). See docs/DATA_MODEL.md §5 for expected volumes — the
@@ -87,11 +97,13 @@ String _statusToDb(IntentStatus status) => switch (status) {
       IntentStatus.open => 'open',
       IntentStatus.done => 'done',
       IntentStatus.abandoned => 'abandoned',
+      IntentStatus.lost => 'lost',
     };
 
 IntentStatus _statusFromDb(String value) => switch (value) {
       'open' => IntentStatus.open,
       'abandoned' => IntentStatus.abandoned,
+      'lost' => IntentStatus.lost,
       _ => IntentStatus.done,
     };
 
@@ -340,7 +352,7 @@ class IntentDismissal {
 }
 
 const String _dbFileName = 'intents.db';
-const int _schemaVersion = 2;
+const int _schemaVersion = 3;
 
 /// The six presets shipped on fresh install / Restore defaults.
 /// Verb phrases tuned for job-goer unlocks — see
@@ -469,6 +481,7 @@ class IntentStore {
       onCreate: (db, version) async {
         await _createV1Schema(db);
         await _migrateV1ToV2(db);
+        await _migrateV2ToV3(db);
       },
       onUpgrade: (db, oldVersion, newVersion) async {
         // A fresh DB (created above) already has the current schema and
@@ -479,6 +492,9 @@ class IntentStore {
         // the additive-only migration policy in docs/DATA_MODEL.md §11.
         if (oldVersion < 2) {
           await _migrateV1ToV2(db);
+        }
+        if (oldVersion < 3) {
+          await _migrateV2ToV3(db);
         }
       },
     );
@@ -609,6 +625,29 @@ class IntentStore {
     await batch.commit(noResult: true);
   }
 
+  /// Schema v2 → v3 (docs/DATA_MODEL.md §12): the `abandoned` → `lost`
+  /// rename. Before v3, `abandoned` was written ONLY by the startup sweep and
+  /// meant "lost to process death"; from v3 that meaning is `lost`, and
+  /// `abandoned` is repurposed for the user consciously replacing an open
+  /// intent (docs/erd/outstanding-intent-prompt-2026-08-15.md §4c).
+  ///
+  /// The history rewrite below is **mandatory, not cosmetic.** Skipping it
+  /// fails silently: every past sweep would masquerade as a deliberate user
+  /// move-on in exactly the metric the outstanding-intent prompt exists to
+  /// produce. Safe on a fresh DB (no rows to rewrite) and on a real upgrade.
+  ///
+  /// `idx_status` backs [IntentStore.openIntents], which sits on the unlock
+  /// path once the outstanding-intent prompt ships (ERD §7 latency budget).
+  static Future<void> _migrateV2ToV3(Database db) async {
+    await db.update(
+      'intent_log',
+      {'status': 'lost'},
+      where: 'status = ?',
+      whereArgs: ['abandoned'],
+    );
+    await db.execute('CREATE INDEX IF NOT EXISTS idx_status ON intent_log(status)');
+  }
+
   Future<void> close() => _db.close();
 
   // ---------------------------------------------------------------------
@@ -685,8 +724,8 @@ class IntentStore {
   /// — not at dismissal. This is what stops an intent from being lost
   /// entirely if the process dies before the bubble is dismissed (reboot,
   /// OEM kill — docs/DATA_MODEL.md §6, cases 7/8): the row already exists
-  /// and survives as `open`, later swept to `abandoned` by
-  /// [sweepOpenToAbandoned] on the next background-engine start.
+  /// and survives as `open`, later swept to `lost` by
+  /// [sweepOpenToLost] on the next background-engine start.
   ///
   /// `unlock_id` is resolved here via [_resolveUnlockId] — a stateless
   /// lookup, not in-memory correlation (docs/DATA_MODEL.md §4). Idempotent
@@ -736,18 +775,66 @@ class IntentStore {
     );
   }
 
-  /// Sweeps any lingering `open` rows to `abandoned`. Call once at
+  /// Marks a still-`open` row as `abandoned`: the user consciously moved on
+  /// by declaring something new while it was outstanding (the
+  /// outstanding-intent prompt's "replace" path, ERD §4c). [completedAt] is
+  /// the moment they moved on — a real time, unlike the placeholder a `lost`
+  /// row keeps — so "how long before people give up on an intent" stays
+  /// measurable. Same guard as [markIntentDone]: only matches `open` rows, so
+  /// it is idempotent and can never overwrite a `done` or `lost` outcome.
+  Future<void> markIntentAbandoned({
+    required String clientId,
+    required DateTime completedAt,
+  }) async {
+    await _db.update(
+      'intent_log',
+      {
+        'completed_at': completedAt.millisecondsSinceEpoch,
+        'status': _statusToDb(IntentStatus.abandoned),
+      },
+      where: 'client_id = ? AND status = ?',
+      whereArgs: [clientId, _statusToDb(IntentStatus.open)],
+    );
+  }
+
+  /// Sweeps any lingering `open` rows to `lost`. Call once at
   /// background-engine start (`backgroundMain` in main.dart) — a fresh
   /// engine start means the overlay's cached widget state is gone too, so
-  /// any `open` row at that point can no longer be dismissed by the process
-  /// that declared it (docs/DATA_MODEL.md §6, cases 7/8).
-  Future<int> sweepOpenToAbandoned() {
+  /// any `open` row at that point can no longer be resolved by the process
+  /// that declared it (docs/DATA_MODEL.md §6, cases 7/8). Named `…ToAbandoned`
+  /// before schema v3 — see [IntentStatus] for the rename.
+  ///
+  /// [openIntents] relies on this running: it is what guarantees an `open`
+  /// row belongs to a live bubble rather than a dead process. If this sweep
+  /// ever regresses, the outstanding-intent prompt starts showing ghosts.
+  Future<int> sweepOpenToLost() {
     return _db.update(
       'intent_log',
-      {'status': _statusToDb(IntentStatus.abandoned)},
+      {'status': _statusToDb(IntentStatus.lost)},
       where: 'status = ?',
       whereArgs: [_statusToDb(IntentStatus.open)],
     );
+  }
+
+  /// Currently outstanding declared intents (`kind='intent' AND
+  /// status='open'`), newest first, at most [limit]. Feeds the
+  /// outstanding-intent prompt (docs/erd/outstanding-intent-prompt-2026-08-15.md
+  /// §4b) — the only query of its kind; nothing else reads `open` rows.
+  ///
+  /// Defaults to 1 because single-active-intent is still the rule (ERD §3);
+  /// the return type stays a list so N>1 never needs a shape change. Bounded
+  /// and backed by `idx_status` because it will sit on the unlock path
+  /// (ERD §7, `CLAUDE.md` §8's ~500ms budget). Only meaningful after
+  /// [sweepOpenToLost] has run for this engine start.
+  Future<List<IntentEvent>> openIntents({int limit = 1}) async {
+    final rows = await _db.query(
+      'intent_log',
+      where: 'kind = ? AND status = ?',
+      whereArgs: [_kindToDb(IntentKind.intent), _statusToDb(IntentStatus.open)],
+      orderBy: 'declared_at DESC',
+      limit: limit,
+    );
+    return rows.map(_intentEventFromRow).toList();
   }
 
   /// Resolves the `unlock_log` row a newly-written intent belongs to: the
@@ -770,8 +857,8 @@ class IntentStore {
   }
 
   /// Most recent `completed_at` across ALL events (intent or no-intent) —
-  /// the input the cooldown policy needs. Deliberately includes `open` and
-  /// `abandoned` rows too: an open row's `completed_at` placeholder equals
+  /// the input the cooldown policy needs. Deliberately includes `open`,
+  /// `abandoned` and `lost` rows too: an open row's `completed_at` placeholder equals
   /// `declared_at`, i.e. "the user just engaged," which is exactly what the
   /// cooldown should measure from (docs/DATA_MODEL.md §4). Null on an empty
   /// log (never prompted before → no floor to apply).
@@ -870,14 +957,32 @@ class IntentStore {
       ''',
       [since.millisecondsSinceEpoch],
     );
-    return rows.map((row) {
+    // Several (kind, status) groups map to one category — `open` + `done` both
+    // count as Done, `abandoned` + `lost` both as Abandoned — so sum per
+    // category and return ONE entry each. Callers that sum (Home, DayOneStats)
+    // were already correct; one that builds a map keyed on category would
+    // silently keep only the last group without this.
+    final totals = <OutcomeCategory, int>{};
+    for (final row in rows) {
       final kind = _kindFromDb(row['kind'] as String);
       final status = _statusFromDb((row['status'] as String?) ?? 'done');
+      // Both "not done" outcomes share the donut's Abandoned slice: before
+      // schema v3 that slice already counted process-death sweeps (now
+      // `lost`), so folding them together keeps Home's numbers continuous
+      // across the upgrade. Splitting them is a call for the insights rework
+      // (docs/BACKLOG.md), not a side effect of a rename.
+      // `open` rows count as done here — unchanged from v2.
       final category = kind == IntentKind.noIntent
           ? OutcomeCategory.noIntent
-          : (status == IntentStatus.abandoned ? OutcomeCategory.intentAbandoned : OutcomeCategory.intentDone);
-      return OutcomeCount(category: category, count: row['n'] as int);
-    }).toList();
+          : ((status == IntentStatus.abandoned || status == IntentStatus.lost)
+              ? OutcomeCategory.intentAbandoned
+              : OutcomeCategory.intentDone);
+      totals[category] = (totals[category] ?? 0) + (row['n'] as int);
+    }
+    return [
+      for (final category in OutcomeCategory.values)
+        if (totals.containsKey(category)) OutcomeCount(category: category, count: totals[category]!),
+    ];
   }
 
   /// Completion-duration stats (median headline, mean secondary — see

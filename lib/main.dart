@@ -917,9 +917,9 @@ void backgroundMain() {
     }
   });
 
-  // Best-effort early open + abandoned-intent sweep — NOT awaited, so
+  // Best-effort early open + lost-intent sweep — NOT awaited, so
   // backgroundMain stays synchronous up to the handler registrations above.
-  // Subsumes the plain early-open this replaced: _sweepAbandonedIntents
+  // Subsumes the plain early-open this replaced: _sweepLostIntents
   // calls _ensureIntentStore as its own first step, so warming the store and
   // sweeping stale `open` rows happen together rather than as two separate
   // concerns. If this attempt fails (see _ensureIntentStore's doc comment
@@ -927,13 +927,14 @@ void backgroundMain() {
   // write listener above each retry the open lazily when they next need it —
   // the sweep itself is simply skipped for this engine start if so, since a
   // failed store open means there's nothing to sweep yet anyway.
-  unawaited(_sweepAbandonedIntents());
+  unawaited(_sweepLostIntents());
 
   debugPrint('🧠 backgroundMain ready (persistent background engine)');
 }
 
 /// Sweeps any intent left `open` by a process that died before dismissing it
-/// (reboot, OEM kill — docs/DATA_MODEL.md §3 cases 7/8) to `abandoned`.
+/// (reboot, OEM kill — docs/DATA_MODEL.md §3 cases 7/8) to `lost` (schema v3;
+/// was `abandoned` before — see `IntentStatus`'s doc).
 /// Called once per background-engine start, never per-unlock or per-write: a
 /// fresh engine start is exactly the moment any `open` row from a PREVIOUS
 /// process can no longer be dismissed by whatever declared it (that
@@ -941,19 +942,19 @@ void backgroundMain() {
 /// only point to reclassify it. Wrapped in try/catch — a sweep failure must
 /// never crash engine startup, and there's always a later opportunity: the
 /// next engine start sweeps whatever's still lingering.
-Future<void> _sweepAbandonedIntents() async {
+Future<void> _sweepLostIntents() async {
   try {
     final store = await _ensureIntentStore();
     if (store == null) {
-      debugPrint('⚠️ Skipping abandoned-intent sweep — IntentStore unavailable');
+      debugPrint('⚠️ Skipping lost-intent sweep — IntentStore unavailable');
       return;
     }
-    final swept = await _withTimeout('IntentStore.sweepOpenToAbandoned()', store.sweepOpenToAbandoned());
+    final swept = await _withTimeout('IntentStore.sweepOpenToLost()', store.sweepOpenToLost());
     if (swept != null && swept > 0) {
-      debugPrint('🧹 Swept $swept abandoned intent(s)');
+      debugPrint('🧹 Swept $swept lost intent(s)');
     }
   } catch (e) {
-    debugPrint('⚠️ Failed to sweep abandoned intents (non-fatal): $e');
+    debugPrint('⚠️ Failed to sweep lost intents (non-fatal): $e');
   }
 }
 
@@ -1772,9 +1773,11 @@ class _OverlayRootState extends State<OverlayRoot> {
   /// skips as `overlay_active` with no prompt, no bubble and no error, until
   /// a force-stop they have no reason to think of. The declared intent's row
   /// was already persisted at declare time (see [_submitIntent]) and is
-  /// deliberately NOT marked done here: it was abandoned, not completed, and
+  /// deliberately NOT marked done here: it was lost, not completed, and
   /// writing a false completion would also arm [TimeCooldownPolicy] against
-  /// the next real unlock.
+  /// the next real unlock. Nor is it marked `abandoned` — since schema v3
+  /// that status means the *user* chose to move on, which they didn't. The
+  /// row stays `open` until the next engine start sweeps it to `lost`.
   Future<void> _abandonLostBubble() async {
     debugPrint('🩹 Overlay: bubble window lost — resetting to capture so unlocks keep prompting');
     // Relayed to background (this isolate has no plugins of its own — see

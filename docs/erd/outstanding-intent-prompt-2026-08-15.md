@@ -1,11 +1,40 @@
 # ERD — Outstanding-intent prompt ("continue or something else?")
 
-> Plan doc. Scoped 2026-08-15, **not yet built**. Owner: Dinesh.
+> Plan doc. Scoped 2026-08-15. **In progress:** §10 steps 1–2 (data layer)
+> landed 2026-12-04; steps 3–9 (relay, UI, triage) not yet built. Owner: Dinesh.
 > Prerequisite: the `closeOverlay()` hang fix is **on `main`** (`0.6.3+13`).
 > See §7 Risks for why that ordering was not optional — it is satisfied.
 
 ## Update log
 
+- **2026-12-04** — **§10 steps 1–2 built (data layer only, no UI).** Schema v3:
+  `IntentStatus.lost` added, every historical `abandoned` row rewritten to
+  `lost` in the migration, `idx_status` added; `sweepOpenToAbandoned()` →
+  `sweepOpenToLost()`; new `openIntents({limit = 1})` and
+  `markIntentAbandoned()` (the replace path's write, mirroring
+  `markIntentDone`'s open-only guard). §11a A1–A5/A10-style and §11b B1/B2/B5–B7
+  covered in `test/intent_store_test.dart` groups 40–42; `flutter test` 300
+  pass. **Still needs the on-device upgrade-install check** (`docs/TEST_PLAN.md`
+  case 110) before any UI is built on it. Three things decided or found while
+  building:
+  (1) **Copy: the row prefix is `Still doing ·`, not `Still ·`** (Dinesh) — reads
+  as a question about the activity, not just a label. Updated in §4a, §8 and
+  §11c below.
+  (2) **Home donut: `lost` and `abandoned` share the existing Abandoned slice.**
+  Before v3 that slice *was* the sweep count, so folding keeps Home's numbers
+  continuous across the upgrade. Splitting "you moved on" from "the app lost it"
+  is an insights-rework call (`docs/BACKLOG.md` P1), not a side effect of a
+  rename. `outcomeBreakdown()` now returns one entry per category — it
+  previously returned one per `(kind, status)` group, which the tests caught
+  once two statuses mapped to one slice (Home and `DayOneStats` summed, so no
+  user-visible bug).
+  (3) **Interaction to handle in step 6:** `_abandonLostBubble()` leaves the
+  row `open` (correctly — it is neither done nor user-abandoned) until the next
+  engine start. Once `openIntents()` feeds the capture screen, that row **will**
+  surface as "Still doing · X" on the next unlock even though its bubble is
+  gone. Arguably the right outcome (the user gets to resolve it honestly), but
+  it must be a decision, not an accident — and if kept, a Continue on such a
+  row must reopen a bubble rather than assume one exists.
 - **2026-08-28** — **Design decisions taken by Dinesh; §4a, §4c, §5, §9 and §11
   rewritten.** (1) UI is no longer `[Continue] [Something else]` buttons — the
   outstanding intent becomes a **selectable row with a resolve affordance**,
@@ -93,7 +122,7 @@ the screen, with a resolve affordance attached:
   What are you unlocking for?
 
   ┌───────────────────────────────────────────┐
-  │  Still · Order food        12 min    [ ✓ ]│   row tap → continue
+  │  Still doing · Order food  12 min    [ ✓ ]│   row tap → continue
   └───────────────────────────────────────────┘   ✓ tap  → mark done
   ─────────────────────────────────────────────
   [ Check mail ]     [ Message someone ]
@@ -135,7 +164,7 @@ Treat it as new surface area, not a UI rearrangement.
 2. **Duplicate-label ambiguity.** If the outstanding intent came *from* a preset
    ("Order food"), that same preset also renders below, so two visually similar
    pills carry different semantics (continue the existing one vs. declare a fresh
-   one). Mitigation: the `Still ·` prefix plus distinct chrome on the top row,
+   one). Mitigation: the `Still doing ·` prefix plus distinct chrome on the top row,
    **and** suppressing the exact-matching preset from the list below when
    `preset_id` matches. Do not rely on chrome alone.
 
@@ -422,9 +451,9 @@ Secondary risks:
 
 ## 8. Timer compatibility (next piece of work)
 
-This design should make the timer *better*, not harder: "Still on Timeline —
-47 min elapsed, 15 min over" is a materially stronger question than "Still on
-Timeline?". `OutstandingIntent.declaredAt` already carries what an elapsed
+This design should make the timer *better*, not harder: "Still doing ·
+Timeline — 47 min elapsed, 15 min over" is a materially stronger question than
+"Still doing · Timeline?". `OutstandingIntent.declaredAt` already carries what an elapsed
 display needs; a timer adds a target/deadline field alongside it. No decision
 here should foreclose that.
 
@@ -542,8 +571,8 @@ and can land and soak before any UI exists.
 
 | # | Task | Notes |
 |---|---|---|
-| 1 | `IntentStore.openIntents({limit})` + tests | Pure data layer, no UI. Index on `status`. Verify on-device per the sqflite rule in `CLAUDE.md` §3 — a clean `flutter test` does **not** prove the Android DB path. |
-| 2 | **Schema v3: rename `abandoned`→`lost`, repurpose `abandoned`** + migration | §4c. Includes the mandatory history-rewrite `UPDATE`, the `sweepOpenToAbandoned`→`sweepOpenToLost` rename, and every call site in §4c.3. Land this **alone**, before any UI. |
+| 1 ✅ | `IntentStore.openIntents({limit})` + tests | Pure data layer, no UI. Index on `status`. Verify on-device per the sqflite rule in `CLAUDE.md` §3 — a clean `flutter test` does **not** prove the Android DB path. |
+| 2 ✅ | **Schema v3: rename `abandoned`→`lost`, repurpose `abandoned`** + migration | §4c. Includes the mandatory history-rewrite `UPDATE`, the `sweepOpenToAbandoned`→`sweepOpenToLost` rename, and every call site in §4c.3. Land this **alone**, before any UI. |
 | 3 | Ride outstanding intents on the config reply | Extend `_replyActivePresetsToOverlay`; no new port, no second message (§4b). |
 | 4 | `'resolve'` message on `intentWritePort` + background handler | New outbound type (§4b). Fire-and-forget, idempotent on `clientId`. |
 | 5 | Render the outstanding row in `IntentCaptureScreen` | §4a. Includes duplicate-preset suppression and hit-target separation. Widget tests with 0 and 1 outstanding intents. |
@@ -600,7 +629,7 @@ The whole of §4c.1 lives or dies here. Build a **real v2 DB file** (as
 | # | Case | Expected |
 |---|---|---|
 | C1 | `outstandingIntents: []` | Screen renders exactly as today — no row, no divider, no layout shift |
-| C2 | One outstanding intent | Row renders above presets with `Still ·` prefix, text, elapsed, ✓ |
+| C2 | One outstanding intent | Row renders above presets with `Still doing ·` prefix, text, elapsed, ✓ |
 | C3 | 🔴 Row tap and ✓ tap fire **different** callbacks | The core mis-tap risk (§4a.1) — assert they are not wired to the same handler |
 | C4 | 🔴 Duplicate-preset suppression | Outstanding intent with `preset_id` X → preset X absent from the list below (§4a.2) |
 | C5 | Outstanding intent with a *custom* (non-preset) text | No suppression; all presets still render |

@@ -16,7 +16,9 @@
 >    accepted it (silent, clears on Done). Plan:
 >    `docs/erd/onboarding-revamp-2026-08-15.md`.
 > 2. **[P0] Outstanding-intent prompt** — plan already written
->    (`docs/erd/outstanding-intent-prompt-2026-08-15.md`), not built. **Promoted
+>    (`docs/erd/outstanding-intent-prompt-2026-08-15.md`). **In progress:**
+>    data layer + schema v3 landed 2026-12-04 (ERD §10 steps 1–2; on-device
+>    upgrade check is `TEST_PLAN.md` 110); relay/UI/triage not built. **Promoted
 >    on feedback evidence:** Vishishta's "my response isn't recorded and the app
 >    doesn't work on subsequent unlocks" and Rohit's "archive the prompt after a
 >    few hours" are both this gap. 48 of 109 unlocks in Dinesh's own export were

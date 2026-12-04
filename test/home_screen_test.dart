@@ -108,7 +108,7 @@ void main() {
         at: now,
       ));
       await store.insertOpenIntent(_event(clientId: 'open', at: now, openFor: Duration.zero));
-      await store.sweepOpenToAbandoned();
+      await store.sweepOpenToLost();
     });
 
     await pumpHome(tester, store);

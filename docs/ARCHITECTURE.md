@@ -141,7 +141,7 @@ exists to make the "why" durable.
     docs/DATA_MODEL.md §4 ("Getting presets to the capture screen") for why a push
     would race the overlay engine's cold start on the very first show.
   - Also see `_ensureIntentStore`'s early call, replaced in the sweep — `backgroundMain`
-    calls `_sweepAbandonedIntents()` once per engine start, which both warms the store
+    calls `_sweepLostIntents()` once per engine start, which both warms the store
     open and reclassifies any `open` intent_log row left by a process that died before
     dismissing it (docs/DATA_MODEL.md §3, cases 7/8).
   - `com.whydidiunlock.lock_signal_port` (T12) — **background → overlay**, same
@@ -210,8 +210,9 @@ later dismiss.
 **Recovering from a lost dismissal:** if the process dies between `declare` and
 `dismiss` (reboot, OEM kill, a dropped relay), the row survives as `open` rather than
 never having existed at all — the entire reason declaration writes moved earlier than
-dismissal. `backgroundMain` calls `_sweepAbandonedIntents()` once per engine start,
-which reclassifies any lingering `open` row to `abandoned`: it's no longer live (the
+dismissal. `backgroundMain` calls `_sweepLostIntents()` once per engine start,
+which reclassifies any lingering `open` row to `lost` (schema v3; it was `abandoned`
+before — that word now means the *user* moved on, see docs/DATA_MODEL.md §4): it's no longer live (the
 overlay isolate that would have dismissed it is gone), but it is NOT lost — the
 declared text, source, and timestamp all remain queryable. See docs/DATA_MODEL.md §3,
 cases 7/8.

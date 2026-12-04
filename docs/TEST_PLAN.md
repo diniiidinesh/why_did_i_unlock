@@ -382,3 +382,14 @@ Merged PRs #23 + #24. Shade posting + tap-opens-recap feel-passed 2026-08-16; re
 | 107 | Onboarding walkthrough: caption reads above the animation | ✅ | `lib/walkthrough.dart` — per-beat caption ("You unlock.", "Beacon asks why.", etc.) now renders right below Skip, before the animated phone stage, instead of below it. Confirmed on-device 2026-08-27. |
 | 108 | Release build sanity after explicit R8/shrinkResources config | ✅ | Dinesh ran the `--release` build with `isMinifyEnabled`/`isShrinkResources` enabled on-device, confirmed fine — no shrinking-induced crash/regression observed. Not yet a case-by-case pass of every feature (unlock/bubble/notifications/report-a-problem) specifically re-verified post-shrinking; flag anything odd if it surfaces. `flutter analyze`/`flutter test` still to be run (CLAUDE.md §7 division of labor). |
 | 109 | Overlay FGS notification (bubble's own shade item) shows the Beacon icon | ✅ | Notification audit found on 2026-08-27 by a shade screenshot: the `flutter_overlay_window` fork's own foreground-service notification (title "Beacon", content = declared intent text, e.g. "Kite") was rendering with no visible icon — `ic_launcher` (adaptive) can't be a notification small icon, same failure class as case 91's day-1-icon fix. Patched the fork to prefer `ic_stat_beacon`. Confirmed on-device 2026-08-27 — icon now shows correctly. |
+
+### Outstanding-intent prompt — data layer, schema v3 (2026-12-04, unreleased)
+
+Steps 1–2 of `docs/erd/outstanding-intent-prompt-2026-08-15.md` §10. No UI
+change yet, so the only on-device risk is the migration itself — which is
+exactly what desktop `flutter test` can't prove (`CLAUDE.md` §3, the WAL bug).
+
+| # | Case | Status | Notes / expected |
+|---|---|---|---|
+| 110 | Upgrade-install over a `0.6.4+17` install **that has at least one swept intent** | ❌ | Setup on the old build: declare an intent, force-stop (App info → Force stop), reopen → that row is now `abandoned`. Then install this build **over** it (no uninstall). Expect: app opens, History/Home load, unlock still prompts, a new intent declares and marks Done normally. Export CSV: the force-stopped row now says `lost`, nothing says `abandoned`. Home donut's Abandoned slice count is unchanged across the upgrade. |
+

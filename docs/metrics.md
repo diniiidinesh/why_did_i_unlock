@@ -644,6 +644,13 @@ engine never restarts stays `open` forever; one on an OEM that kills aggressivel
 marked `abandoned` even if the user simply hadn't finished. Should abandonment be
 time-based (open > N hours) so it means the same thing on every device?
 
+> **Partly answered by schema v3 (2026-12-04):** the sweep now writes `lost`, and
+> `abandoned` is reserved for the user consciously replacing an open intent via the
+> outstanding-intent prompt — so once that prompt ships, `abandoned` *is* observed
+> user behaviour. The "stays `open` forever on a phone that never restarts" half
+> remains, but the prompt itself is what will surface those rows to the user.
+> See `docs/DATA_MODEL.md` §4.
+
 **Q3 — Snooze records nothing.** In-memory `Timer` + `_SnoozeSession`; a process
 death loses it silently and leaves the row `open`. Should snooze persist?
 

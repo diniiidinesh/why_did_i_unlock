@@ -351,18 +351,18 @@ void main() {
       expect(events.first.completedAt, DateTime.utc(2026, 1, 1, 10, 5, 0));
     });
 
-    test('sweepOpenToAbandoned moves only open rows, leaves done rows alone', () async {
+    test('sweepOpenToLost moves only open rows, leaves done rows alone', () async {
       final declared = DateTime.utc(2026, 1, 1, 10, 0, 0);
       await store.insertOpenIntent(_event(clientId: 'stays-open', declaredAt: declared, completedAt: declared));
       await store.insertOpenIntent(_event(clientId: 'gets-done', declaredAt: declared, completedAt: declared));
       await store.markIntentDone(clientId: 'gets-done', completedAt: DateTime.utc(2026, 1, 1, 10, 5, 0));
 
-      final swept = await store.sweepOpenToAbandoned();
+      final swept = await store.sweepOpenToLost();
       expect(swept, 1);
 
       final events = await store.recentEvents();
       final byId = {for (final e in events) e.clientId: e.status};
-      expect(byId['stays-open'], IntentStatus.abandoned);
+      expect(byId['stays-open'], IntentStatus.lost);
       expect(byId['gets-done'], IntentStatus.done);
     });
 
@@ -379,26 +379,26 @@ void main() {
       expect(await store.recentEvents(), isEmpty);
     });
 
-    test('markIntentDone does NOT resurrect an already-abandoned row', () async {
+    test('markIntentDone does NOT resurrect an already-lost row', () async {
       // The real scenario: an intent is declared, the process dies, the next
-      // engine start sweeps it to `abandoned` — and only THEN a late/retried
+      // engine start sweeps it to `lost` — and only THEN a late/retried
       // relay of the original dismissal arrives. That must not silently flip
-      // a correctly-abandoned row back to `done` and fabricate a completion
+      // a correctly-lost row back to `done` and fabricate a completion
       // time, which would corrupt the timing stats the status column exists
       // to protect.
       final declared = DateTime.utc(2026, 1, 1, 10, 0, 0);
       await store.insertOpenIntent(_event(clientId: 'late', declaredAt: declared, completedAt: declared));
-      await store.sweepOpenToAbandoned();
+      await store.sweepOpenToLost();
       await store.markIntentDone(clientId: 'late', completedAt: DateTime.utc(2026, 1, 1, 10, 5, 0));
 
       final events = await store.recentEvents();
-      expect(events.first.status, IntentStatus.abandoned);
+      expect(events.first.status, IntentStatus.lost);
       expect(events.first.completedAt, declared); // untouched placeholder
     });
 
-    test('sweepOpenToAbandoned returns 0 and changes nothing when no rows are open', () async {
+    test('sweepOpenToLost returns 0 and changes nothing when no rows are open', () async {
       await store.insertEvent(_event(clientId: 'already-done'));
-      expect(await store.sweepOpenToAbandoned(), 0);
+      expect(await store.sweepOpenToLost(), 0);
       expect((await store.recentEvents()).first.status, IntentStatus.done);
     });
 
@@ -762,17 +762,17 @@ void main() {
       expect(events.first.declaredAt, declared);
     });
 
-    test('a declare message with no matching dismiss survives a sweep as abandoned', () async {
+    test('a declare message with no matching dismiss survives a sweep as lost', () async {
       final declared = DateTime.utc(2026, 1, 1, 10, 0, 0);
       await store.insertOpenIntent(_event(clientId: 'e2e-crash', declaredAt: declared, completedAt: declared));
 
       // Simulates the process dying before dismissal (reboot, OEM kill) and
       // a fresh engine starting — backgroundMain calls this once at startup.
-      final swept = await store.sweepOpenToAbandoned();
+      final swept = await store.sweepOpenToLost();
 
       expect(swept, 1);
       final events = await store.recentEvents();
-      expect(events.first.status, IntentStatus.abandoned);
+      expect(events.first.status, IntentStatus.lost);
       // The intent is NOT lost — this is the whole point of writing at
       // declaration time instead of only at dismissal (docs/DATA_MODEL.md §4).
       expect(events.first.text, 'Check mail');
@@ -807,8 +807,12 @@ void main() {
       final now = DateTime.now();
       await store.insertOpenIntent(_event(clientId: 'done1', declaredAt: now, completedAt: now));
       await store.markIntentDone(clientId: 'done1', completedAt: now);
+      await store.insertOpenIntent(_event(clientId: 'lost1', declaredAt: now, completedAt: now));
+      await store.sweepOpenToLost();
+      // A user-abandoned intent shares the donut's Abandoned slice with a
+      // lost one — see outcomeBreakdown's comment on why they're folded.
       await store.insertOpenIntent(_event(clientId: 'aband1', declaredAt: now, completedAt: now));
-      await store.sweepOpenToAbandoned();
+      await store.markIntentAbandoned(clientId: 'aband1', completedAt: now);
       await store.insertEvent(_event(
         clientId: 'ni1',
         kind: IntentKind.noIntent,
@@ -821,7 +825,7 @@ void main() {
       final breakdown = await store.outcomeBreakdown(window: InsightWindow.today, now: now);
       final byCategory = {for (final b in breakdown) b.category: b.count};
       expect(byCategory[OutcomeCategory.intentDone], 1);
-      expect(byCategory[OutcomeCategory.intentAbandoned], 1);
+      expect(byCategory[OutcomeCategory.intentAbandoned], 2);
       expect(byCategory[OutcomeCategory.noIntent], 1);
     });
 
@@ -851,7 +855,7 @@ void main() {
       await declareDone('d90', 90);
       // An abandoned row must not pollute either stat.
       await store.insertOpenIntent(_event(clientId: 'aband2', declaredAt: now, completedAt: now));
-      await store.sweepOpenToAbandoned();
+      await store.sweepOpenToLost();
 
       final stats = await store.completionDurationStats(window: InsightWindow.today, now: now);
       expect(stats, isNotNull);
@@ -975,6 +979,213 @@ void main() {
       expect(counts.unlockCount, 1);
       expect(counts.intentCount, 1);
       expect(await store.oldestRecordAt(), keep);
+    });
+  });
+
+  // -------------------------------------------------------------------
+  // Schema v3 — `abandoned` → `lost` rename, user-abandon write path,
+  // openIntents(). See docs/erd/outstanding-intent-prompt-2026-08-15.md
+  // §4b/§4c and docs/DATA_MODEL.md §12.
+  // -------------------------------------------------------------------
+
+  group('40. v2 -> v3 migration', () {
+    test('a real v2 file upgrades: every old abandoned row becomes lost, nothing else moves', () async {
+      final tempPath = '${Directory.systemTemp.path}/intent_store_v2_to_v3_test.db';
+      final file = File(tempPath);
+      if (await file.exists()) await file.delete();
+
+      // Build a genuine v2 database by hand — the exact intent_log shape the
+      // v1 + v1->v2 migrations produce — so this exercises onUpgrade, not
+      // onCreate. (Only intent_log + unlock_log + intent_preset need to
+      // exist; the store's open() touches all three.)
+      final v2Db = await databaseFactoryFfi.openDatabase(
+        tempPath,
+        options: OpenDatabaseOptions(
+          version: 2,
+          onCreate: (db, version) async {
+            await db.execute('''
+              CREATE TABLE intent_log (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                client_id TEXT NOT NULL UNIQUE,
+                kind TEXT NOT NULL,
+                source TEXT,
+                text TEXT NOT NULL,
+                declared_at INTEGER NOT NULL,
+                completed_at INTEGER NOT NULL,
+                status TEXT NOT NULL DEFAULT 'done',
+                unlock_id INTEGER,
+                preset_id INTEGER
+              )
+            ''');
+            await db.execute('''
+              CREATE TABLE unlock_log (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                unlocked_at INTEGER NOT NULL,
+                prompt_shown INTEGER NOT NULL,
+                skip_reason TEXT
+              )
+            ''');
+            await db.execute('''
+              CREATE TABLE intent_preset (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                label TEXT NOT NULL,
+                sort_order INTEGER NOT NULL,
+                enabled INTEGER NOT NULL DEFAULT 1,
+                deleted_at INTEGER,
+                tier TEXT NOT NULL DEFAULT 'standard',
+                allowed_packages TEXT,
+                created_at INTEGER NOT NULL
+              )
+            ''');
+          },
+        ),
+      );
+      Map<String, Object?> row(String id, String status, {String kind = 'intent'}) => {
+            'client_id': id,
+            'kind': kind,
+            'source': kind == 'intent' ? 'preset' : null,
+            'text': 'x',
+            'declared_at': 1000,
+            'completed_at': 1000,
+            'status': status,
+          };
+      await v2Db.insert('intent_log', row('old-sweep-1', 'abandoned'));
+      await v2Db.insert('intent_log', row('old-sweep-2', 'abandoned'));
+      await v2Db.insert('intent_log', row('was-done', 'done'));
+      await v2Db.insert('intent_log', row('still-open', 'open'));
+      await v2Db.insert('intent_log', row('ni', 'done', kind: 'no_intent'));
+      await v2Db.close();
+
+      final store = await IntentStore.open(path: tempPath, ownConnection: true);
+
+      final byId = {for (final e in await store.recentEvents()) e.clientId: e.status};
+      expect(byId['old-sweep-1'], IntentStatus.lost);
+      expect(byId['old-sweep-2'], IntentStatus.lost);
+      expect(byId['was-done'], IntentStatus.done);
+      expect(byId['still-open'], IntentStatus.open);
+      expect(byId['ni'], IntentStatus.done);
+      // The silent-failure guard (ERD §4c.1): no row may be left carrying the
+      // pre-v3 meaning of `abandoned`.
+      expect(byId.values.where((s) => s == IntentStatus.abandoned), isEmpty);
+
+      // B2/B6: post-migration, `abandoned` carries its NEW meaning and must
+      // survive a reopen — the rewrite is version-guarded, so it can never
+      // re-run and relabel a genuine user move-on as `lost`.
+      await store.markIntentAbandoned(clientId: 'still-open', completedAt: DateTime.utc(2026, 1, 1, 11));
+      await store.close();
+      final reopened = await IntentStore.open(path: tempPath, ownConnection: true);
+      final afterReopen = {for (final e in await reopened.recentEvents()) e.clientId: e.status};
+      expect(afterReopen['still-open'], IntentStatus.abandoned);
+      expect(afterReopen['old-sweep-1'], IntentStatus.lost);
+      await reopened.close();
+
+      // The status index exists for openIntents()'s unlock-path query.
+      final raw = await databaseFactoryFfi.openDatabase(tempPath);
+      final indexes = await raw.rawQuery("SELECT name FROM sqlite_master WHERE type='index' AND name='idx_status'");
+      expect(indexes, hasLength(1));
+      expect(await raw.getVersion(), 3);
+      await raw.close();
+      await file.delete();
+    });
+
+    test('a fresh install lands directly on v3 with idx_status', () async {
+      final tempPath = '${Directory.systemTemp.path}/intent_store_fresh_v3_test.db';
+      final file = File(tempPath);
+      if (await file.exists()) await file.delete();
+
+      final fresh = await IntentStore.open(path: tempPath, ownConnection: true);
+      await fresh.close();
+
+      final raw = await databaseFactoryFfi.openDatabase(tempPath);
+      expect(await raw.getVersion(), 3);
+      final indexes = await raw.rawQuery("SELECT name FROM sqlite_master WHERE type='index' AND name='idx_status'");
+      expect(indexes, hasLength(1));
+      await raw.close();
+      await file.delete();
+    });
+  });
+
+  group('41. markIntentAbandoned (user moved on)', () {
+    test('moves an open row to abandoned and records when they moved on', () async {
+      final declared = DateTime.utc(2026, 1, 1, 10, 0, 0);
+      final movedOn = DateTime.utc(2026, 1, 1, 10, 12, 0);
+      await store.insertOpenIntent(_event(clientId: 'replaced', declaredAt: declared));
+      await store.markIntentAbandoned(clientId: 'replaced', completedAt: movedOn);
+
+      final event = (await store.recentEvents()).single;
+      expect(event.status, IntentStatus.abandoned);
+      expect(event.completedAt, movedOn);
+      expect(event.declaredAt, declared);
+    });
+
+    test('never overwrites a done row (double-tap / late relay)', () async {
+      final declared = DateTime.utc(2026, 1, 1, 10, 0, 0);
+      final done = DateTime.utc(2026, 1, 1, 10, 5, 0);
+      await store.insertOpenIntent(_event(clientId: 'finished', declaredAt: declared));
+      await store.markIntentDone(clientId: 'finished', completedAt: done);
+      await store.markIntentAbandoned(clientId: 'finished', completedAt: DateTime.utc(2026, 1, 1, 10, 9, 0));
+
+      final event = (await store.recentEvents()).single;
+      expect(event.status, IntentStatus.done);
+      expect(event.completedAt, done);
+    });
+
+    test('never overwrites a lost row', () async {
+      final declared = DateTime.utc(2026, 1, 1, 10, 0, 0);
+      await store.insertOpenIntent(_event(clientId: 'swept', declaredAt: declared));
+      await store.sweepOpenToLost();
+      await store.markIntentAbandoned(clientId: 'swept', completedAt: DateTime.utc(2026, 1, 1, 10, 9, 0));
+
+      final event = (await store.recentEvents()).single;
+      expect(event.status, IntentStatus.lost);
+      expect(event.completedAt, declared);
+    });
+
+    test('is excluded from completion-duration stats like lost rows', () async {
+      final now = DateTime.now();
+      await store.insertOpenIntent(_event(clientId: 'gave-up', declaredAt: now.subtract(const Duration(hours: 1))));
+      await store.markIntentAbandoned(clientId: 'gave-up', completedAt: now);
+      expect(await store.completionDurationStats(window: InsightWindow.today, now: now), isNull);
+    });
+  });
+
+  group('42. openIntents', () {
+    test('empty DB returns no open intents', () async {
+      expect(await store.openIntents(), isEmpty);
+    });
+
+    test('returns only kind=intent rows that are still open', () async {
+      final t = DateTime.utc(2026, 1, 1, 10, 0, 0);
+      await store.insertOpenIntent(_event(clientId: 'live', declaredAt: t, text: 'Order food', presetId: 5));
+      await store.insertOpenIntent(_event(clientId: 'done', declaredAt: t));
+      await store.markIntentDone(clientId: 'done', completedAt: t);
+      await store.insertOpenIntent(_event(clientId: 'gave-up', declaredAt: t));
+      await store.markIntentAbandoned(clientId: 'gave-up', completedAt: t);
+      await store.insertEvent(_event(clientId: 'ni', kind: IntentKind.noIntent, source: null, declaredAt: t));
+
+      final open = await store.openIntents(limit: 10);
+      expect(open, hasLength(1));
+      expect(open.single.clientId, 'live');
+      expect(open.single.text, 'Order food');
+      expect(open.single.declaredAt, t);
+      // preset_id rides along — the capture screen uses it to suppress the
+      // duplicate preset pill below the outstanding row (ERD §4a hazard 2).
+      expect(open.single.presetId, 5);
+    });
+
+    test('defaults to the single newest open intent', () async {
+      await store.insertOpenIntent(_event(clientId: 'older', declaredAt: DateTime.utc(2026, 1, 1, 9)));
+      await store.insertOpenIntent(_event(clientId: 'newer', declaredAt: DateTime.utc(2026, 1, 1, 10)));
+
+      final open = await store.openIntents();
+      expect(open.map((e) => e.clientId), ['newer']);
+      expect((await store.openIntents(limit: 5)).map((e) => e.clientId), ['newer', 'older']);
+    });
+
+    test('a startup sweep leaves nothing outstanding (no ghosts from a dead process)', () async {
+      await store.insertOpenIntent(_event(clientId: 'from-dead-process'));
+      await store.sweepOpenToLost();
+      expect(await store.openIntents(), isEmpty);
     });
   });
 }

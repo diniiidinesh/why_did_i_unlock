@@ -32,7 +32,7 @@ erDiagram
         string kind           "intent | no_intent"
         string source         "preset | custom | null"
         string text           "snapshot of the label as chosen"
-        string status         "open | done | abandoned"
+        string status         "open | done | abandoned | lost"
         int    declared_at    "ms epoch UTC, INDEXED"
         int    completed_at   "ms epoch UTC, INDEXED"
     }
@@ -94,7 +94,16 @@ Nullable. A null means "unresolvable," never a broken join.
 
 Rows are created with `status='open'` at declaration and updated to `done` at
 dismissal. On background-engine start, any lingering `open` rows are swept to
-`abandoned` — a restart means the bubble is gone.
+`lost` — a restart means the bubble is gone. `abandoned` means the **user**
+consciously moved on to a new intent while this one was open (the
+outstanding-intent prompt's replace path, `markIntentAbandoned`).
+
+**Schema v3 renamed these (2026-12-04).** Before v3 the sweep wrote `abandoned`;
+the v3 migration rewrote every such row to `lost`, so inside the DB the two
+meanings never mix. **CSV exports made before the v3 cutover still say
+`abandoned` for what is now `lost`** — e.g. `why_did_i_unlock_export_2026-08-15`.
+Don't pool pre- and post-v3 exports on `status` without remapping. Rationale:
+`docs/erd/outstanding-intent-prompt-2026-08-15.md` §4c.
 
 This exists for three reasons: it stops losing intents interrupted by reboot or an OEM
 kill (previously discarded entirely); it gives the completed-vs-abandoned distinction
@@ -192,8 +201,8 @@ wrong at the platform layer.
 | Declared, dismissed | `prompt_shown=1` | `done` |
 | "Just Like That" | `prompt_shown=1` | `no_intent`, `done` |
 | Prompt shown, locked or powered off unanswered | `prompt_shown=1` | none |
-| Declared, restart or OEM kill before dismissing | `prompt_shown=1` | `open` → `abandoned` |
-| Relay fails at dismissal | `prompt_shown=1` | stays `open` → `abandoned` |
+| Declared, restart or OEM kill before dismissing | `prompt_shown=1` | `open` → `lost` |
+| Relay fails at dismissal | `prompt_shown=1` | stays `open` → `lost` |
 | Bubble live, phone locked and unlocked again | `prompt_shown=0`, `overlay_active` | none (bubble stays) |
 | Unlock while bubble snoozed | `prompt_shown=0`, `snooze_ended` | none (collapsed bubble restored) |
 | Screen wakes without unlocking | no row | none |
@@ -312,8 +321,10 @@ overnight one.
 |---|---|
 | 1 | `intent_log` only (Sprint 3) |
 | 2 | `unlock_log`; `intent_log` + `status`, `unlock_id`, `preset_id`; `idx_declared_at`; `intent_preset` + seed. All additive. |
+| 3 | `status` value `lost`; **every existing `abandoned` row rewritten to `lost`** (the one non-additive step so far — deliberate, see §4 `status`); `idx_status`. |
 
-Planned: v3 adds `intent_log.timer_duration_ms` with the timer feature.
+Planned: v4 adds `intent_log.timer_duration_ms` with the timer feature (was
+"v3" before the outstanding-intent work claimed that number).
 
 **A clean `flutter test` does not prove a schema change works on-device.** The
 `PRAGMA journal_mode=WAL` bug (`ARCHITECTURE.md` §5) passed every desktop test and
