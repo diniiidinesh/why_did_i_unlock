@@ -88,6 +88,70 @@ Priority tags: **[P1]** = do soon / alongside related work · **[P2]** = worthwh
 
 ---
 
+## Testing strategy
+
+- **[P1, explore] Layered test suite — user journeys + technical seams.** Raised by
+  Dinesh 2026-12-04. Not a new testing project: a structured version of what we
+  already do by hand, sized to the bugs that have actually bitten.
+
+  **Why it matters (the evidence, not the theory):**
+  - **Almost every P0 in this project's history was invisible to `flutter test`.**
+    The WAL `execute()` crash, sqflite connection sharing, the `shareData()` channel
+    hijack, the direct-boot `ENOKEY` race, the `closeOverlay()` hang, the overlay
+    null-`Intent` crash — all passed the desktop suite and only surfaced on a phone
+    (`CLAUDE.md` §3, `docs/ARCHITECTURE.md` §5). The suite is good at logic and
+    blind at the seams between engines/isolates/native.
+  - **The manual matrix is the real bottleneck.** `docs/TEST_PLAN.md` has ~25 cases
+    still ❌ (63–77, 91–105) — some likely passed and never ticked, some real gaps
+    (69 preset auto-migration, 76/77 OEM soak, 95 permission-return). Every release
+    re-pays that cost in Dinesh's time.
+  - **What's coming makes it worse.** The outstanding-intent prompt's own test plan
+    is ~60 cases (`docs/erd/outstanding-intent-prompt-2026-08-15.md` §11), most of
+    them on the close/reopen overlay path that caused the August P0. The timer
+    follows, on the same path.
+
+  **What exists today:** 300 `flutter test` cases (unit + widget, desktop
+  `sqflite_common_ffi`, in-memory DBs); no `integration_test`, no device
+  automation, no mocking library — hand-written fakes only. Manual matrix in
+  `docs/TEST_PLAN.md`.
+
+  **Proposed shape — three layers, cheapest first:**
+  1. **Journey tests in `flutter test` (no device).** Drive the real Dart flow —
+     unlock signal → triage → capture screen → declare → bubble → Done/Snooze →
+     DB row — with the plugin boundary (`FlutterOverlayWindow`, platform channels)
+     behind a fake. The isolate relay is plain `SendPort`/`ReceivePort`, so it is
+     testable in-process. Catches state-machine and relay-message regressions
+     (wrong mode after Continue, a message type nobody handles, a stuck
+     `_overlayIsActive`). Likely needs a small seam in `lib/main.dart` to inject the
+     overlay plugin — the main cost and the main design question.
+  2. **Device smoke script (Dinesh runs, phone on USB).** An `adb`-driven script:
+     `input keyevent` screen off/on to fire a real unlock, `uiautomator dump` to
+     assert the overlay is up, `run-as … sqlite3` to assert rows, `am crash` /
+     `am force-stop` for the process-death cases. Replaces the repetitive part of
+     the manual matrix (unlock prompts? row written? survives force-stop?) with a
+     ~2-minute run before every Play upload. Emulators don't reproduce
+     unlock/overlay (`CLAUDE.md` §8), so this is physical-device only.
+  3. **Manual matrix stays, but shrinks** to what genuinely needs a human: feel,
+     visual salience, OEM soak, rotation, accessibility. `TEST_PLAN.md` keeps
+     owning it.
+
+  **How to prioritise it later — the signals that should move this up:**
+  - A regression ships that layer 1 or 2 would have caught → promote to P0.
+  - Building the outstanding-intent UI (ERD §10 steps 5–6): **the natural moment**
+    — build layer 1 alongside it, since that feature's §11c/§11f cases are exactly
+    the journey/overlay-lifecycle class and need a harness anyway. Doing it first,
+    in the abstract, risks building a harness for flows that are about to change.
+  - Release cadence rises (more than ~1 Play upload a month) → layer 2 pays back
+    fastest.
+  - Signals it can wait: releases stay rare, and Dinesh's manual pass stays under
+    an hour.
+
+  **Open questions:** does layer 1 need a refactor of `OverlayRoot`'s plugin calls
+  behind an interface (likely yes — scope it before committing); `integration_test`
+  vs. a lighter `adb` script for layer 2 (leaning `adb`: no instrumentation APK, no
+  Kotlin, works on any device the user already has); whether to add `mocktail`
+  (`CLAUDE.md` §7 — keep dependencies low; dev-only so lower cost).
+
 ## Reliability / correctness
 
 - **[P0 → ROOT CAUSE FOUND + fix landed, needs on-device verify 2026-08-15] "Unlock stopped prompting": an unguarded `closeOverlay()` hangs in the overlay isolate, so the pure-Dart `_signalOverlayClosed()` on the very next line never runs and `_overlayIsActive` stays true forever.** This is the actual cause; the two entries below were different failure modes and **neither ever fired** in the field (confirmed: their breadcrumbs/recovery logs are absent from the reports). **Evidence (decisive):** with the app stuck, logcat shows `🔒 Overlay: closing capture screen on lock` printed on two consecutive locks, and `🔵 Overlay closed signal received` never appearing on the background side. Those two log lines sit either side of exactly one statement — `await FlutterOverlayWindow.closeOverlay()` — so the close call never returned. Prior rounds also established the overlay isolate is *alive* (it answered lock signals), which is why the liveness-ping theory was wrong and was dropped before merge: the isolate isn't dead, it's suspended mid-`await`. A hung `await` doesn't block the isolate's event loop, so each later lock re-entered and hung identically — permanent, force-stop the only exit. **Mechanism:** `closeOverlay()` is a plugin call from the OVERLAY isolate, the documented hang hazard in `docs/ARCHITECTURE.md` §5 (`shareData()`'s native handler never replies; `isActive()` hangs below the Dart await). The plugin routes these through one static native field (`WindowSetup.messenger`) owned by whichever engine attached the plugin last, so merely **opening the app** can leave the overlay isolate talking to a detached messenger. All seven `closeOverlay()` call sites were unguarded. **Fix (`lib/main.dart`):** every one now goes through `_closeOverlayWindow()`, which swallows both a hang (via `_withTimeout`) and a throw and always returns, so callers always reach their `_signalOverlayClosed()` / reopen / state reset; emits a breadcrumb when it fires. This also closes the 2026-08-13 fix's blind spot (a hang in `_showBubbleWindow`'s close skipped both the guarded reopen AND `_abandonLostBubble()`). **The durable rule: a pure-Dart state signal must never sit downstream of a plugin call that can hang** — mirrored in `docs/ARCHITECTURE.md` §5. Version `0.6.3+13`. **Verify:** after a lock, `🔵 Overlay closed signal received` must now appear (its absence *was* the bug); if the close still hangs you'll also see `⏱️ closeOverlay(lock) timed out` and the flag must clear anyway ~5s later.

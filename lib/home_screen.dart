@@ -449,11 +449,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     const colors = {
       OutcomeCategory.intentDone: BeaconColors.amber,
       OutcomeCategory.intentAbandoned: Color(0xFFEF6C00),
+      // Muted brown: reads as "not a user choice" next to Abandoned's orange,
+      // and stays distinct from No intent's grey.
+      OutcomeCategory.intentLost: Color(0xFF8D6E63),
       OutcomeCategory.noIntent: Color(0xFF9E9E9E),
     };
     const labels = {
       OutcomeCategory.intentDone: 'Done',
       OutcomeCategory.intentAbandoned: 'Abandoned',
+      OutcomeCategory.intentLost: 'Lost',
       OutcomeCategory.noIntent: 'No intent',
     };
     // Stable order so the ring + legend don't reshuffle when a bucket is zero.

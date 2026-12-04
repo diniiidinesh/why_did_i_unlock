@@ -117,6 +117,8 @@ void main() {
     expect(find.byType(OutcomeDonut), findsOneWidget);
     expect(find.textContaining('Done'), findsWidgets);
     expect(find.textContaining('Abandoned'), findsWidgets);
+    // The swept intent above is `lost` since schema v3 — its own slice.
+    expect(find.textContaining('Lost · '), findsOneWidget);
     expect(find.textContaining('No intent'), findsWidgets);
     await tester.scrollUntilVisible(find.textContaining('Median'), 200);
     expect(find.text('How long until Done'), findsOneWidget);

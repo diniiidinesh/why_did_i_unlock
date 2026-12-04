@@ -391,5 +391,5 @@ exactly what desktop `flutter test` can't prove (`CLAUDE.md` §3, the WAL bug).
 
 | # | Case | Status | Notes / expected |
 |---|---|---|---|
-| 110 | Upgrade-install over a `0.6.4+17` install **that has at least one swept intent** | ❌ | Setup on the old build: declare an intent, force-stop (App info → Force stop), reopen → that row is now `abandoned`. Then install this build **over** it (no uninstall). Expect: app opens, History/Home load, unlock still prompts, a new intent declares and marks Done normally. Export CSV: the force-stopped row now says `lost`, nothing says `abandoned`. Home donut's Abandoned slice count is unchanged across the upgrade. |
+| 110 | Upgrade-install over a `0.6.4+17` install **that has at least one swept intent** | ❌ | Setup on the old build: declare an intent, force-stop (App info → Force stop), reopen → that row is now `abandoned`. Then install this build **over** it (no uninstall). Expect: app opens, History/Home load, unlock still prompts, a new intent declares and marks Done normally. Export CSV: the force-stopped row now says `lost`, nothing says `abandoned`. Home donut: the old Abandoned count has moved to a new **Lost** slice (muted brown); **Abandoned shows 0** (nothing writes it until the prompt UI ships). |
 

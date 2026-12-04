@@ -803,14 +803,14 @@ void main() {
       expect(await store.unlockCount(window: InsightWindow.today, now: now), 1);
     });
 
-    test('outcomeBreakdown groups into intentDone / intentAbandoned / noIntent', () async {
+    test('outcomeBreakdown groups into intentDone / intentAbandoned / intentLost / noIntent', () async {
       final now = DateTime.now();
       await store.insertOpenIntent(_event(clientId: 'done1', declaredAt: now, completedAt: now));
       await store.markIntentDone(clientId: 'done1', completedAt: now);
       await store.insertOpenIntent(_event(clientId: 'lost1', declaredAt: now, completedAt: now));
       await store.sweepOpenToLost();
-      // A user-abandoned intent shares the donut's Abandoned slice with a
-      // lost one — see outcomeBreakdown's comment on why they're folded.
+      // A user-abandoned intent gets its own slice, separate from a lost one
+      // — see OutcomeCategory's doc on why they're never pooled.
       await store.insertOpenIntent(_event(clientId: 'aband1', declaredAt: now, completedAt: now));
       await store.markIntentAbandoned(clientId: 'aband1', completedAt: now);
       await store.insertEvent(_event(
@@ -825,7 +825,8 @@ void main() {
       final breakdown = await store.outcomeBreakdown(window: InsightWindow.today, now: now);
       final byCategory = {for (final b in breakdown) b.category: b.count};
       expect(byCategory[OutcomeCategory.intentDone], 1);
-      expect(byCategory[OutcomeCategory.intentAbandoned], 2);
+      expect(byCategory[OutcomeCategory.intentAbandoned], 1);
+      expect(byCategory[OutcomeCategory.intentLost], 1);
       expect(byCategory[OutcomeCategory.noIntent], 1);
     });
 

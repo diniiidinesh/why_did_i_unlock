@@ -414,7 +414,14 @@ enum InsightWindow { today, last7Days, last30Days }
 /// Which bucket a declared/no-intent event falls into for the Home donut
 /// (T18 assigns labels/colors — see `lib/insights/outcome_donut.dart`'s doc
 /// on why the painter itself takes plain `DonutSlice` data, not this type).
-enum OutcomeCategory { intentDone, intentAbandoned, noIntent }
+///
+/// [intentAbandoned] = the user consciously moved on (status `abandoned`);
+/// [intentLost] = the app lost track of it, swept at engine start (status
+/// `lost`). Kept apart deliberately: one is a user decision, the other is
+/// process lifecycle (an OEM kill, a reboot), and pooling them would let app
+/// reliability masquerade as user behaviour (docs/metrics.md Q2). Declaration
+/// order is the donut's display order.
+enum OutcomeCategory { intentDone, intentAbandoned, intentLost, noIntent }
 
 /// One bucket's count from [IntentStore.outcomeBreakdown].
 class OutcomeCount {
@@ -957,8 +964,8 @@ class IntentStore {
       ''',
       [since.millisecondsSinceEpoch],
     );
-    // Several (kind, status) groups map to one category — `open` + `done` both
-    // count as Done, `abandoned` + `lost` both as Abandoned — so sum per
+    // Several (kind, status) groups can map to one category — `open` + `done`
+    // both count as Done — so sum per
     // category and return ONE entry each. Callers that sum (Home, DayOneStats)
     // were already correct; one that builds a map keyed on category would
     // silently keep only the last group without this.
@@ -966,17 +973,14 @@ class IntentStore {
     for (final row in rows) {
       final kind = _kindFromDb(row['kind'] as String);
       final status = _statusFromDb((row['status'] as String?) ?? 'done');
-      // Both "not done" outcomes share the donut's Abandoned slice: before
-      // schema v3 that slice already counted process-death sweeps (now
-      // `lost`), so folding them together keeps Home's numbers continuous
-      // across the upgrade. Splitting them is a call for the insights rework
-      // (docs/BACKLOG.md), not a side effect of a rename.
       // `open` rows count as done here — unchanged from v2.
       final category = kind == IntentKind.noIntent
           ? OutcomeCategory.noIntent
-          : ((status == IntentStatus.abandoned || status == IntentStatus.lost)
-              ? OutcomeCategory.intentAbandoned
-              : OutcomeCategory.intentDone);
+          : switch (status) {
+              IntentStatus.abandoned => OutcomeCategory.intentAbandoned,
+              IntentStatus.lost => OutcomeCategory.intentLost,
+              IntentStatus.open || IntentStatus.done => OutcomeCategory.intentDone,
+            };
       totals[category] = (totals[category] ?? 0) + (row['n'] as int);
     }
     return [

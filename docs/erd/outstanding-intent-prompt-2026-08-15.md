@@ -20,14 +20,16 @@
   (1) **Copy: the row prefix is `Still doing ·`, not `Still ·`** (Dinesh) — reads
   as a question about the activity, not just a label. Updated in §4a, §8 and
   §11c below.
-  (2) **Home donut: `lost` and `abandoned` share the existing Abandoned slice.**
-  Before v3 that slice *was* the sweep count, so folding keeps Home's numbers
-  continuous across the upgrade. Splitting "you moved on" from "the app lost it"
-  is an insights-rework call (`docs/BACKLOG.md` P1), not a side effect of a
-  rename. `outcomeBreakdown()` now returns one entry per category — it
-  previously returned one per `(kind, status)` group, which the tests caught
-  once two statuses mapped to one slice (Home and `DayOneStats` summed, so no
-  user-visible bug).
+  (2) **Home donut: `lost` gets its own slice, separate from Abandoned**
+  (Dinesh, same day — first built folded, then split). New
+  `OutcomeCategory.intentLost`, labelled **Lost**, muted brown, after Abandoned.
+  Reason: pooling them would let app reliability (OEM kills, reboots) pass as
+  user behaviour — `docs/metrics.md` Q2. **Visible consequence on upgrade:**
+  every historical sweep moves from Abandoned to Lost, and Abandoned reads 0
+  until the replace path (step 6) exists — so this should ship with the UI, not
+  before it. `outcomeBreakdown()` also now returns one entry per category (it
+  previously returned one per `(kind, status)` group; Home and `DayOneStats`
+  summed, so no user-visible bug, but a map-based caller would undercount).
   (3) **Interaction to handle in step 6:** `_abandonLostBubble()` leaves the
   row `open` (correctly — it is neither done nor user-abandoned) until the next
   engine start. Once `openIntents()` feeds the capture screen, that row **will**

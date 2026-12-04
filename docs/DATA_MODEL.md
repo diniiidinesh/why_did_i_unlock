@@ -103,7 +103,9 @@ the v3 migration rewrote every such row to `lost`, so inside the DB the two
 meanings never mix. **CSV exports made before the v3 cutover still say
 `abandoned` for what is now `lost`** — e.g. `why_did_i_unlock_export_2026-08-15`.
 Don't pool pre- and post-v3 exports on `status` without remapping. Rationale:
-`docs/erd/outstanding-intent-prompt-2026-08-15.md` §4c.
+`docs/erd/outstanding-intent-prompt-2026-08-15.md` §4c. Home's donut shows the two
+as separate slices (**Abandoned** and **Lost**) — never pooled, since one is a user
+decision and the other is app reliability.
 
 This exists for three reasons: it stops losing intents interrupted by reboot or an OEM
 kill (previously discarded entirely); it gives the completed-vs-abandoned distinction
