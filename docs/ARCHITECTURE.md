@@ -104,7 +104,9 @@ exists to make the "why" durable.
     `dismiss` (an `IntentDismissal.toMessage()`, from `_dismissBubble` →
     `markIntentDone`), and `noIntent` (an `IntentEvent.toMessage()`, from
     `_submitNoIntent` → `insertEvent`, atomic — see docs/DATA_MODEL.md §4 for why
-    declare/dismiss are two writes but no-intent is one).
+    declare/dismiss are two writes but no-intent is one). The outstanding-intent
+    prompt adds `resolve` (✓ → `markIntentDone`, overlay stays open) and `abandon`
+    (replaced → `markIntentAbandoned`), both `IntentDismissal.toMessage()`.
   - `com.whydidiunlock.overlay_closed_port` — overlay → background. Signals a REAL
     `closeOverlay()` (dismiss or no-intent), replacing `FlutterOverlayWindow.isActive()`
     — see §5.
@@ -139,7 +141,10 @@ exists to make the "why" durable.
     preset edited via the separate main-engine Settings/manage-presets screens doesn't
     stay stale for this cached engine's whole remaining lifetime. Pull, not push — see
     docs/DATA_MODEL.md §4 ("Getting presets to the capture screen") for why a push
-    would race the overlay engine's cold start on the very first show.
+    would race the overlay engine's cold start on the very first show. The same reply
+    carries `manual` and `outstanding` (the open intent, `[]` if none, null if the query
+    failed — the overlay then keeps what it has). Typed messages on this port
+    (`bubbleRepositioned`, `bubbleDocked`, `askOutstanding`) are not preset replies.
   - Also see `_ensureIntentStore`'s early call, replaced in the sweep — `backgroundMain`
     calls `_sweepLostIntents()` once per engine start, which both warms the store
     open and reclassifies any `open` intent_log row left by a process that died before
@@ -217,15 +222,27 @@ overlay isolate that would have dismissed it is gone), but it is NOT lost — th
 declared text, source, and timestamp all remain queryable. See docs/DATA_MODEL.md §3,
 cases 7/8.
 
+**Unlock with a live bubble (outstanding-intent prompt, 2026-12-22):**
+`_showCaptureScreen` → `_overlayIsActive` → `_askAboutOutstandingIntent()`. If the bubble's
+`client_id` matches the newest `open` row and both 2-minute gates pass
+(`decideOutstandingPrompt`): close the bubble → send `askOutstanding` over
+`overlay_config_port` (overlay switches to capture mode) → `_presentCaptureOverlay()`.
+Otherwise it logs a skip and leaves the bubble alone. Three rules keep this off the
+stuck-overlay failure class:
+- The overlay port is looked up **before** anything is closed. A bubble-mode widget in a
+  full-screen window swallows every touch, so no port means no swap.
+- `_overlayTransitioning` (also used by rotation) allows one background close+reopen at a time.
+- Continue, "Just Like That" and lock all go through `_restoreOutstandingBubble()` →
+  `_showBubbleWindow()`, so a failed reopen lands in `_abandonLostBubble()`.
+
 **Lock (T12):** `ACTION_SCREEN_OFF` → `UnlockReceiver` → `onPhoneLocked()` → `onLock` →
 logged, then, if `_overlayIsActive`, `_signalLockToOverlay()` sends over
 `lock_signal_port`. The overlay isolate's listener checks its own `_mode`: a live
 **capture screen** is a stale, unanswered question, so it closes (`closeOverlay()` +
 `_signalOverlayClosed()`, same as a real dismiss) — otherwise the next unlock would
 wrongly log `overlay_active` for a screen nobody is even looking at. A live **bubble**
-(an outstanding intent) is left running, unchanged from pre-T12 behaviour — the next
-unlock still skips as `overlay_active` this iteration (multi-intent stacking is
-deferred, docs/DATA_MODEL.md §10 / the Sprint 4 plan §7.1). The decision has to be made
+(an outstanding intent) is left running, unchanged from pre-T12 behaviour. If the capture
+screen is showing an outstanding intent, its bubble is restored instead (below). The decision has to be made
 in the overlay isolate, not `backgroundMain`, because only the overlay isolate's widget
 state knows which mode it's actually in.
 

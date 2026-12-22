@@ -77,6 +77,13 @@ enum SkipReason {
   /// Unlock while a bubble was snoozed — restored the bubble instead of a
   /// capture prompt (`docs/erd/bubble-ux-hybrid-plan-2026-07-24.md` R5b).
   snoozeEnded,
+
+  /// Unlock while a bubble was live and old enough to ask about, but we had
+  /// already asked within [outstandingPromptInterval]. Distinct from
+  /// [overlayActive] (intent still too fresh to question) so "we deliberately
+  /// stayed quiet" is separable in an export
+  /// (docs/erd/outstanding-intent-prompt-2026-08-15.md §5).
+  continueBackoff,
 }
 
 String _kindToDb(IntentKind kind) => kind == IntentKind.intent ? 'intent' : 'no_intent';
@@ -117,6 +124,7 @@ String _skipReasonToDb(SkipReason reason) => switch (reason) {
       SkipReason.pluginTimeout => 'plugin_timeout',
       SkipReason.quietHours => 'quiet_hours',
       SkipReason.snoozeEnded => 'snooze_ended',
+      SkipReason.continueBackoff => 'continue_backoff',
     };
 
 SkipReason? _skipReasonFromDb(String? value) => switch (value) {
@@ -129,6 +137,7 @@ SkipReason? _skipReasonFromDb(String? value) => switch (value) {
       'plugin_timeout' => SkipReason.pluginTimeout,
       'quiet_hours' => SkipReason.quietHours,
       'snooze_ended' => SkipReason.snoozeEnded,
+      'continue_backoff' => SkipReason.continueBackoff,
       _ => null,
     };
 
@@ -844,10 +853,34 @@ class IntentStore {
     return rows.map(_intentEventFromRow).toList();
   }
 
+  /// When we last asked about an intent declared at [declaredAt] and still
+  /// open — the re-ask backoff's input (ERD §5). Null if never.
+  ///
+  /// Needs no "this was a continue-prompt" marker: while an intent is
+  /// outstanding every prompt shows it, so any `prompt_shown=1` unlock after
+  /// its declaration WAS an ask about it. (The prompt it was declared on has
+  /// `unlocked_at` before `declared_at`, so it is excluded.) Derived from
+  /// durable rows, so it survives a process restart for free.
+  ///
+  /// Clock changes: rows later than [now] are ignored, and a [declaredAt] in
+  /// the future drops the lower bound — otherwise a clock moved backwards
+  /// would hide every later ask and disable the backoff until it caught up.
+  Future<DateTime?> lastAskedAt({required DateTime declaredAt, required DateTime now}) async {
+    final nowMs = now.millisecondsSinceEpoch;
+    final declaredMs = declaredAt.millisecondsSinceEpoch;
+    final rows = await _db.rawQuery(
+      'SELECT MAX(unlocked_at) AS m FROM unlock_log '
+      'WHERE prompt_shown = 1 AND unlocked_at > ? AND unlocked_at <= ?',
+      [declaredMs > nowMs ? 0 : declaredMs, nowMs],
+    );
+    final ms = rows.first['m'] as int?;
+    return ms == null ? null : DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true);
+  }
+
   /// Resolves the `unlock_log` row a newly-written intent belongs to: the
   /// most recent row with `prompt_shown=1`. Unambiguous by construction —
-  /// while a prompt is showing, subsequent unlocks are skipped as
-  /// `overlay_active`, so two prompted unlocks are never adjacent
+  /// a declaration can only come from the capture screen currently showing,
+  /// and that screen's unlock is the latest prompted one
   /// (docs/DATA_MODEL.md §4). Returns null (never throws) if unresolvable,
   /// e.g. on a fresh DB or if `unlock_log` writes have been failing —  a
   /// null link is a normal, expected outcome, not an error.

@@ -19,6 +19,7 @@ import 'day_one_stats_screen.dart';
 import 'home_screen.dart';
 import 'intent_store.dart';
 import 'onboarding_screen.dart';
+import 'outstanding_intent_row.dart';
 import 'preset_pill.dart';
 import 'problem_report.dart';
 import 'prompt_policy.dart';
@@ -41,22 +42,6 @@ class CapturePreset {
   final int id;
   final String label;
   const CapturePreset({required this.id, required this.label});
-}
-
-/// A previously-declared intent still `open` (undismissed) at the moment a
-/// new capture screen is shown. Reserved for multi-intent prompting
-/// (docs/erd/sprint4-app-shell-plan-2026-07-23.md §7.1: "prompt again with
-/// the previous bubble's text differentiated, so the user can mark it done
-/// or add a second intent") — **T12 only plumbs the parameter through; it is
-/// always passed an empty list this iteration.** Nothing queries
-/// `WHERE status='open'` yet. Minimal shape (not the full DB row) mirrors
-/// [CapturePreset]'s reasoning: the future rendering code needs just enough
-/// to show a "you already said X" reminder, not preset/unlock linkage.
-class OutstandingIntent {
-  final String clientId;
-  final String text;
-  final DateTime declaredAt;
-  const OutstandingIntent({required this.clientId, required this.text, required this.declaredAt});
 }
 
 /// Label for the honest "no real reason" option. Deliberately NOT a plain
@@ -210,8 +195,26 @@ void _relayDeclaredIntent(IntentEvent event) {
 /// Tells background the overlay is now a bubble (before close+reopen), so
 /// [onOrientationChanged] does not reopen a full-screen capture mid-declare.
 /// Sent even for manual sessions (which skip the declare DB write).
-void _relayBubbleShowing({required String text, required double dpr}) {
-  _sendToBackground({'type': 'bubbleShowing', 'text': text, 'dpr': dpr});
+///
+/// [clientId] is null for a manual session: there is no `intent_log` row
+/// behind that bubble, so it must never be matched to one (see
+/// [_bubbleClientId]).
+void _relayBubbleShowing({required String text, required double dpr, required String? clientId}) {
+  _sendToBackground({'type': 'bubbleShowing', 'text': text, 'dpr': dpr, 'clientId': clientId});
+}
+
+/// ✓ on the outstanding row — same write as [_relayDismissal], but its own
+/// type because the overlay stays open on the capture screen afterwards.
+/// Returns whether the message was handed off, so the row is only removed
+/// from screen when the write has somewhere to go.
+bool _relayResolve(IntentDismissal dismissal) {
+  return _sendToBackground({...dismissal.toMessage(), 'type': 'resolve'});
+}
+
+/// The user declared something new over an outstanding intent — marks the old
+/// row `abandoned` (via `IntentStore.markIntentAbandoned`).
+void _relayAbandon(IntentDismissal dismissal) {
+  _sendToBackground({...dismissal.toMessage(), 'type': 'abandon'});
 }
 
 /// Relayed from `_dismissBubble` at DISMISSAL time — marks the existing
@@ -273,6 +276,13 @@ Future<void> _replyActivePresetsToOverlay(IntentStore store) async {
   final payload = presets
       .map((p) => {'id': p.id, 'label': p.label})
       .toList();
+  // A manual ("show me the prompt now") session never carries outstanding
+  // intents: its answers aren't persisted, so letting it continue, resolve or
+  // replace a real row would break that rule. Null (query failed) is sent as
+  // null, not [], so the overlay keeps the row it already has.
+  final outstanding = _currentPresentIsManual
+      ? const <IntentEvent>[]
+      : await _withTimeout('IntentStore.openIntents()', store.openIntents());
   final port = IsolateNameServer.lookupPortByName(_overlayConfigPortName);
   if (port == null) {
     debugPrint('⚠️ Could not find overlay-config reply port — overlay not ready yet? Presets dropped');
@@ -285,9 +295,22 @@ Future<void> _replyActivePresetsToOverlay(IntentStore store) async {
   // showing (or was most recently shown), which is exactly what the overlay
   // needs to decide whether to relay this session's answer — see
   // docs/BACKLOG.md's [P1] "manual trigger arms real cooldown" entry.
-  port.send({'presets': payload, 'manual': _currentPresentIsManual});
+  // `outstanding` rides along for the same reason.
+  port.send({
+    'presets': payload,
+    'manual': _currentPresentIsManual,
+    'outstanding': outstanding?.map((e) => _outstandingFromEvent(e).toMessage()).toList(),
+  });
   debugPrint('📤 Sent ${payload.length} preset(s) to overlay (manual=$_currentPresentIsManual)');
 }
+
+OutstandingIntent _outstandingFromEvent(IntentEvent event) => OutstandingIntent(
+      clientId: event.clientId,
+      text: event.text,
+      source: event.source == IntentSource.preset ? 'preset' : 'custom',
+      declaredAt: event.declaredAt,
+      presetId: event.presetId,
+    );
 
 /// Name for a second same-process port: the overlay isolate signals THIS
 /// isolate whenever it fully closes (dismiss / "Just Like That" — NOT the
@@ -325,8 +348,15 @@ _ActiveOverlayKind _activeOverlayKind = _ActiveOverlayKind.none;
 String _bubbleOverlayText = '';
 double _bubbleOverlayDpr = 1.0;
 
-/// Guards against overlapping orientation reopens (and vs mid-declare show).
-bool _orientationRepositioning = false;
+/// `client_id` of the intent the live bubble represents; null for a manual
+/// session's bubble, which has no DB row. The outstanding-intent prompt only
+/// fires when this matches the newest `open` row, so a test bubble can never
+/// be swapped for a question about some other intent.
+String? _bubbleClientId;
+
+/// Guards against overlapping background close+reopens: orientation changes
+/// and the bubble → "Still doing X?" switch ([_askAboutOutstandingIntent]).
+bool _overlayTransitioning = false;
 
 /// Last true display size from native unlock / [onOrientationChanged].
 /// Used for drag-end snap — overlay [PlatformDispatcher.displays] often stays
@@ -418,6 +448,7 @@ Future<void> _restoreSnoozedBubble() async {
   _activeOverlayKind = _ActiveOverlayKind.bubble;
   _bubbleOverlayText = session.text;
   _bubbleOverlayDpr = dpr;
+  _bubbleClientId = session.isManual ? null : session.clientId;
   debugPrint('😴 Snooze restore: collapsed bubble shown (${side}x$side)');
 }
 
@@ -430,11 +461,11 @@ Future<void> _onOrientationChanged(int widthPx, int heightPx) async {
     debugPrint('📐 Orientation ${widthPx}x$heightPx — no overlay, ignore');
     return;
   }
-  if (_orientationRepositioning) {
+  if (_overlayTransitioning) {
     debugPrint('📐 Orientation — already repositioning, ignore');
     return;
   }
-  _orientationRepositioning = true;
+  _overlayTransitioning = true;
   try {
     switch (_activeOverlayKind) {
       case _ActiveOverlayKind.capture:
@@ -445,7 +476,7 @@ Future<void> _onOrientationChanged(int widthPx, int heightPx) async {
         debugPrint('📐 Orientation — active flag set but kind=none, ignore');
     }
   } finally {
-    _orientationRepositioning = false;
+    _overlayTransitioning = false;
   }
 }
 
@@ -532,7 +563,7 @@ Future<void> _snapBubbleToEdge({
   bool resetY = false,
 }) async {
   if (widthDp <= 0) return;
-  if (_orientationRepositioning) return;
+  if (_overlayTransitioning) return;
 
   var screenW = screenWidthDp;
   var screenH = screenHeightDp;
@@ -838,6 +869,7 @@ void backgroundMain() {
         _activeOverlayKind = _ActiveOverlayKind.bubble;
         _bubbleOverlayText = map['text'] as String? ?? _bubbleOverlayText;
         _bubbleOverlayDpr = (map['dpr'] as num?)?.toDouble() ?? _bubbleOverlayDpr;
+        _bubbleClientId = map['clientId'] as String?;
         debugPrint('🫧 Overlay kind=bubble (showing)');
         unawaited(ProblemReportLog.recordBreadcrumb('background', 'bubble showing'));
         return;
@@ -899,6 +931,16 @@ void backgroundMain() {
           await store.markIntentDone(clientId: dismissal.clientId, completedAt: dismissal.completedAt);
           debugPrint('✅ Intent marked done: clientId=${dismissal.clientId}');
           unawaited(ProblemReportLog.recordBreadcrumb('background', 'intent dismissed'));
+        case 'resolve':
+          final resolved = IntentDismissal.fromMessage(map);
+          await store.markIntentDone(clientId: resolved.clientId, completedAt: resolved.completedAt);
+          debugPrint('✅ Outstanding intent resolved: clientId=${resolved.clientId}');
+          unawaited(ProblemReportLog.recordBreadcrumb('background', 'outstanding intent → done'));
+        case 'abandon':
+          final replaced = IntentDismissal.fromMessage(map);
+          await store.markIntentAbandoned(clientId: replaced.clientId, completedAt: replaced.completedAt);
+          debugPrint('↪️ Outstanding intent replaced: clientId=${replaced.clientId}');
+          unawaited(ProblemReportLog.recordBreadcrumb('background', 'outstanding intent → replaced'));
         case 'noIntent':
           _clearSnoozeState();
           final event = IntentEvent.fromMessage(map);
@@ -1195,8 +1237,14 @@ Future<void> _showCaptureScreen(int screenWidth, int screenHeight) async {
   // opened. See _overlayIsActive / _overlayClosedPortName for the full story
   // and docs/debug/sprint3-session-log-2026-07-22.txt for the evidence.
   if (_overlayIsActive) {
-    debugPrint('🟡 Overlay already active, skipping re-trigger');
-    await _logUnlock(unlockedAt: unlockedAt, promptShown: false, skipReason: SkipReason.overlayActive);
+    final skipReason = await _askAboutOutstandingIntent(
+      screenWidth,
+      screenHeight,
+      unlockedAt: unlockedAt,
+      probability: settings.probability,
+    );
+    debugPrint(skipReason == null ? '🔁 Asked about the outstanding intent' : '🟡 Overlay already active, skipping (${skipReason.name})');
+    await _logUnlock(unlockedAt: unlockedAt, promptShown: skipReason == null, skipReason: skipReason);
     return;
   }
 
@@ -1249,6 +1297,76 @@ Future<void> _showCaptureScreen(int screenWidth, int screenHeight) async {
     return;
   }
   await _logUnlock(unlockedAt: unlockedAt, promptShown: true);
+}
+
+/// Unlock while the overlay is already up: if it is a bubble whose intent is
+/// old enough to question, swaps it for the capture screen with a "Still
+/// doing X?" row. Returns null if the prompt was shown, else why it wasn't.
+/// Design: docs/erd/outstanding-intent-prompt-2026-08-15.md §5/§6.
+///
+/// Every failure here leaves the bubble alone or resets [_overlayIsActive]
+/// (via [_presentCaptureOverlay]) — losing one bubble is acceptable, silently
+/// losing every later prompt is not.
+Future<SkipReason?> _askAboutOutstandingIntent(
+  int screenWidth,
+  int screenHeight, {
+  required DateTime unlockedAt,
+  required double probability,
+}) async {
+  bool bubbleIsUp() =>
+      _overlayIsActive && _activeOverlayKind == _ActiveOverlayKind.bubble && !_overlayTransitioning;
+
+  final clientId = _bubbleClientId;
+  if (!bubbleIsUp() || clientId == null) return SkipReason.overlayActive;
+  try {
+    final store = await _ensureIntentStore();
+    if (store == null) return SkipReason.overlayActive;
+    final open = await _withTimeout('IntentStore.openIntents()', store.openIntents());
+    if (open == null || open.isEmpty || open.first.clientId != clientId) return SkipReason.overlayActive;
+    final intent = open.first;
+    // Fails closed on a timeout (unlike the cooldown read): a bubble is
+    // already on screen, so staying quiet costs nothing.
+    final askedAt = await _withTimeout(
+      'IntentStore.lastAskedAt()',
+      store.lastAskedAt(declaredAt: intent.declaredAt, now: unlockedAt).then((at) => (at: at)),
+    );
+    if (askedAt == null) return SkipReason.overlayActive;
+    switch (decideOutstandingPrompt(
+      now: unlockedAt,
+      declaredAt: intent.declaredAt,
+      lastAskedAt: askedAt.at,
+      probability: probability,
+    )) {
+      case OutstandingPromptDecision.tooFresh:
+        return SkipReason.overlayActive;
+      case OutstandingPromptDecision.disabled:
+        return SkipReason.probability;
+      case OutstandingPromptDecision.askedRecently:
+        return SkipReason.continueBackoff;
+      case OutstandingPromptDecision.ask:
+        break;
+    }
+
+    // Looked up BEFORE closing anything: a bubble-mode widget inside a
+    // full-screen window swallows every touch and blocks the phone, so if the
+    // overlay can't be told to switch mode the bubble must stay as it is.
+    final overlayPort = IsolateNameServer.lookupPortByName(_overlayConfigPortName);
+    // Re-checked after the awaits above: Done, a rotation or another unlock
+    // may have got here first. No await between this and setting the guard.
+    if (overlayPort == null || !bubbleIsUp() || _bubbleClientId != clientId) return SkipReason.overlayActive;
+    _overlayTransitioning = true;
+    try {
+      await _closeOverlayWindow('ask outstanding');
+      overlayPort.send({'type': 'askOutstanding', 'intent': _outstandingFromEvent(intent).toMessage()});
+      final shown = await _presentCaptureOverlay(screenWidth, screenHeight, manual: false);
+      return shown ? null : SkipReason.pluginTimeout;
+    } finally {
+      _overlayTransitioning = false;
+    }
+  } catch (e) {
+    debugPrint('⚠️ Outstanding-intent prompt failed (non-fatal): $e');
+    return SkipReason.overlayActive;
+  }
 }
 
 /// The actual `showOverlay()` call, shared by the real unlock path
@@ -1542,6 +1660,16 @@ class _OverlayRootState extends State<OverlayRoot> {
   /// needing a separate loading UI — no spinner, no flash of stale data.
   List<CapturePreset> _presets = [];
 
+  /// The intent the capture screen should show as "Still doing · X", if any.
+  /// Set by `askOutstanding` when a live bubble is swapped for the prompt, and
+  /// by the config reply (which also covers an `open` row whose bubble was
+  /// lost — see [_abandonLostBubble]). Only ever updated in capture mode.
+  List<OutstandingIntent> _outstandingIntents = const [];
+
+  /// Last intent the user resolved here. A config reply that read the DB
+  /// before the ✓ landed would otherwise put the row back on screen.
+  String? _lastResolvedClientId;
+
   /// Whether at least one config reply has arrived from the background
   /// isolate this engine lifetime. Distinguishes "still waiting" from
   /// "received an intentionally empty active-preset list" so
@@ -1596,6 +1724,18 @@ class _OverlayRootState extends State<OverlayRoot> {
         _dockedLeft = map['dockLeft'] as bool? ?? false;
         return;
       }
+      if (msgType == 'askOutstanding') {
+        if (!mounted) return;
+        _cancelAutoCollapse();
+        _snapDebounce?.cancel();
+        setState(() {
+          _mode = _OverlayMode.capture;
+          _sessionIsManual = false;
+          _setOutstanding([OutstandingIntent.fromMessage(map['intent'] as Map)]);
+        });
+        return;
+      }
+      final rawOutstanding = map['outstanding'] as List?;
       final rawPresets = (map['presets'] as List?) ?? const [];
       // `manual` rides the same message as presets — see
       // _replyActivePresetsToOverlay's doc for why this is one message, not
@@ -1608,7 +1748,15 @@ class _OverlayRootState extends State<OverlayRoot> {
           _presets = rawPresets
               .map((p) => CapturePreset(id: (p as Map)['id'] as int, label: p['label'] as String))
               .toList();
-          _sessionIsManual = rawManual;
+          // Capture mode only: a reply that lands after the user has already
+          // answered describes the previous question, and `manual` would
+          // misreport a bubble restored from a real row.
+          if (_mode == _OverlayMode.capture) {
+            _sessionIsManual = rawManual;
+            if (rawOutstanding != null) {
+              _setOutstanding(rawOutstanding.map((o) => OutstandingIntent.fromMessage(o as Map)).toList());
+            }
+          }
         });
         final pending = _presetsReplyCompleter;
         if (pending != null && !pending.isCompleted) pending.complete();
@@ -1632,6 +1780,10 @@ class _OverlayRootState extends State<OverlayRoot> {
     final lockSignalPort = ReceivePort();
     IsolateNameServer.registerPortWithName(lockSignalPort.sendPort, _lockSignalPortName);
     lockSignalPort.listen((_) => _handleLockSignal());
+  }
+
+  void _setOutstanding(List<OutstandingIntent> intents) {
+    _outstandingIntents = intents.where((i) => i.clientId != _lastResolvedClientId).toList();
   }
 
   @override
@@ -1713,6 +1865,9 @@ class _OverlayRootState extends State<OverlayRoot> {
     // _abandonLostBubble() recovery, stranding the bubble with no window and
     // no reset — the earlier fix's blind spot.
     await _closeOverlayWindow('bubble resize');
+    // Background swapped this bubble for the capture screen while we were
+    // closing — the window is its to show now, at full-screen size.
+    if (_mode != _OverlayMode.bubble) return;
     // GUARDED, and it must stay that way — this close+reopen is the overlay
     // isolate's twin of the background-path bug fixed in _presentCaptureOverlay
     // (docs/BACKLOG.md "hung showOverlay() left _overlayIsActive stuck true"),
@@ -1806,6 +1961,7 @@ class _OverlayRootState extends State<OverlayRoot> {
         _bubbleUiMode = _BubbleUiMode.expanded;
         _dockedLeft = false;
         _sessionIsManual = false;
+        _outstandingIntents = const [];
       });
     }
     _requestPresets();
@@ -1843,9 +1999,18 @@ class _OverlayRootState extends State<OverlayRoot> {
   /// lets one through) resumes the same draft rather than starting blank.
   /// Only the WINDOW closes; the conversation the user was mid-typing does
   /// not reset.
+  ///
+  /// Exception: with an outstanding intent on screen, walking away leaves that
+  /// intent open, so its bubble comes back instead of the screen just closing.
+  /// Otherwise an ignored question would silently cost the user their bubble.
   Future<void> _handleLockSignal() async {
     if (_mode != _OverlayMode.capture) {
       debugPrint('🔒 Overlay: lock signal ignored — bubble is live, staying up');
+      return;
+    }
+    if (_outstandingIntents.isNotEmpty) {
+      debugPrint('🔒 Overlay: outstanding prompt unanswered on lock — restoring bubble');
+      await _restoreOutstandingBubble(_outstandingIntents.first, 'outstanding intent → unanswered, bubble restored');
       return;
     }
     debugPrint('🔒 Overlay: closing capture screen on lock');
@@ -1930,9 +2095,61 @@ class _OverlayRootState extends State<OverlayRoot> {
     await _setBubbleExpanded(_bubbleUiMode != _BubbleUiMode.expanded);
   }
 
+  /// Puts [intent]'s bubble (back) on screen without touching its row —
+  /// Continue, "Just Like That" and lock-while-asking all land here. Rebuilds
+  /// bubble state from [intent] rather than assuming the old fields survive,
+  /// so it equally works for an `open` row whose bubble was lost.
+  ///
+  /// [breadcrumb] must never contain the intent text.
+  Future<void> _restoreOutstandingBubble(OutstandingIntent intent, String breadcrumb) async {
+    if (_mode != _OverlayMode.capture) return; // double-tap
+    _sendToBackground({'type': 'breadcrumb', 'message': breadcrumb});
+    setState(() {
+      _intentText = intent.text;
+      _intentSource = intent.source;
+      _declaredAt = intent.declaredAt;
+      _intentClientId = intent.clientId;
+      _intentPresetId = intent.presetId;
+      _mode = _OverlayMode.bubble;
+      _bubbleUiMode = _BubbleUiMode.collapsed;
+      _outstandingIntents = const [];
+      _sessionIsManual = false;
+    });
+    _relayBubbleShowing(
+      text: intent.text,
+      dpr: MediaQuery.of(context).devicePixelRatio,
+      clientId: intent.clientId,
+    );
+    // Falls back to _abandonLostBubble() if the reopen fails.
+    await _showBubbleWindow(expanded: false, dockLeft: _dockedLeft);
+  }
+
+  /// ✓ on the outstanding row: marks it done and STAYS on the capture screen,
+  /// since the user still hasn't said what this unlock is for. If background
+  /// can't be reached the row stays, so the screen never claims a completion
+  /// the DB doesn't have.
+  void _resolveOutstanding(OutstandingIntent intent) {
+    if (_mode != _OverlayMode.capture || intent.clientId == _lastResolvedClientId) return;
+    if (!_relayResolve(IntentDismissal(clientId: intent.clientId, completedAt: DateTime.now()))) return;
+    setState(() {
+      _lastResolvedClientId = intent.clientId;
+      _outstandingIntents = const [];
+      _intentText = '';
+      _intentSource = '';
+      _declaredAt = null;
+      _intentClientId = null;
+      _intentPresetId = null;
+      _dockedLeft = false;
+    });
+  }
+
   Future<void> _submitIntent(String text, String source, {int? presetId}) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty) return;
+    // A double-tap would otherwise declare a second row that nothing ever
+    // resolves, which would later resurface as a phantom "Still doing · X".
+    if (_mode != _OverlayMode.capture) return;
+    final replaced = _outstandingIntents;
 
     final declaredAt = DateTime.now();
     // Computed ONCE and reused for both the widget state and the relay
@@ -1957,12 +2174,13 @@ class _OverlayRootState extends State<OverlayRoot> {
       _mode = _OverlayMode.bubble;
       _bubbleUiMode = _BubbleUiMode.expanded;
       _dockedLeft = false;
+      _outstandingIntents = const [];
     });
 
     // Tell background kind=bubble BEFORE close+reopen so orientation cannot
     // reopen a capture screen mid-declare (manual sessions skip DB declare).
     final dpr = MediaQuery.of(context).devicePixelRatio;
-    _relayBubbleShowing(text: trimmed, dpr: dpr);
+    _relayBubbleShowing(text: trimmed, dpr: dpr, clientId: _sessionIsManual ? null : clientId);
 
     // Relayed at DECLARATION time, not dismissal — this is what lets the
     // intent survive a process death before the bubble is ever dismissed
@@ -1985,6 +2203,9 @@ class _OverlayRootState extends State<OverlayRoot> {
     // gated, so a manual session still looks and behaves like a real one to
     // whoever is testing it.
     if (!_sessionIsManual) {
+      for (final old in replaced) {
+        _relayAbandon(IntentDismissal(clientId: old.clientId, completedAt: declaredAt));
+      }
       _relayDeclaredIntent(IntentEvent(
         clientId: clientId,
         kind: IntentKind.intent,
@@ -2014,7 +2235,12 @@ class _OverlayRootState extends State<OverlayRoot> {
   /// mode: there's no declared task, so a persistent reminder would just be
   /// nagging. State stays in capture mode with nothing set, so the engine is
   /// already clean for the next unlock (no reset needed, unlike _dismissBubble).
+  ///
+  /// With an outstanding intent on screen its bubble comes back: this answers
+  /// "why this unlock", not "is the old thing finished", and the ✓ right above
+  /// is the explicit way to say that (ERD §9.2).
   Future<void> _submitNoIntent() async {
+    if (_mode != _OverlayMode.capture) return; // double-tap
     final now = DateTime.now();
     debugPrint('🤷 No intent declared ("$noIntentLabel") at $now');
 
@@ -2041,6 +2267,11 @@ class _OverlayRootState extends State<OverlayRoot> {
       _relayNoIntent(event);
     } else {
       debugPrint('🧪 Manual session — skipping intent_log no-intent write');
+    }
+
+    if (_outstandingIntents.isNotEmpty) {
+      await _restoreOutstandingBubble(_outstandingIntents.first, 'outstanding intent → kept after "Just Like That"');
+      return;
     }
 
     await _closeOverlayWindow('no-intent');
@@ -2084,6 +2315,7 @@ class _OverlayRootState extends State<OverlayRoot> {
 
   Future<void> _dismissBubble() async {
     final dismissedAt = DateTime.now();
+    final dismissedClientId = _intentClientId;
     final activeFor = _declaredAt == null ? null : dismissedAt.difference(_declaredAt!);
     _cancelAutoCollapse();
     // Gated per docs/PLAY_SUBMISSION.md §3b.1 — see _submitIntent's doc.
@@ -2134,6 +2366,9 @@ class _OverlayRootState extends State<OverlayRoot> {
         _intentPresetId = null;
         _bubbleUiMode = _BubbleUiMode.expanded;
         _dockedLeft = false;
+        // Done tapped just as background was swapping this bubble for the
+        // "Still doing X?" prompt: don't let it re-add a finished intent.
+        _lastResolvedClientId = dismissedClientId;
         // Defensive reset, same reasoning as _submitNoIntent's — see
         // _sessionIsManual's doc.
         _sessionIsManual = false;
@@ -2152,9 +2387,10 @@ class _OverlayRootState extends State<OverlayRoot> {
           presets: _presets,
           onSubmit: _submitIntent,
           onNoIntent: _submitNoIntent,
-          // Always empty this iteration — see OutstandingIntent's doc (T12
-          // plumbs the parameter only; nothing populates it yet).
-          outstandingIntents: const [],
+          outstandingIntents: _outstandingIntents,
+          onContinueOutstanding: (intent) =>
+              unawaited(_restoreOutstandingBubble(intent, 'outstanding intent → continued')),
+          onResolveOutstanding: _resolveOutstanding,
         );
       case _OverlayMode.bubble:
         return Listener(
@@ -2187,10 +2423,16 @@ class IntentCaptureScreen extends StatefulWidget {
   /// Called when the user picks the honest "no real reason" option instead.
   final VoidCallback onNoIntent;
 
-  /// Forward-compat only this iteration — see [OutstandingIntent]'s doc.
-  /// Defaults to empty so existing call sites/tests are unaffected; not yet
-  /// rendered anywhere.
+  /// Intents still open, each shown as an [OutstandingIntentRow] above the
+  /// presets. At most one today (ERD §3); empty renders exactly the plain
+  /// capture screen.
   final List<OutstandingIntent> outstandingIntents;
+
+  /// Row tapped: keep going, bring the bubble back.
+  final void Function(OutstandingIntent intent)? onContinueOutstanding;
+
+  /// ✓ tapped: mark it done, stay on this screen.
+  final void Function(OutstandingIntent intent)? onResolveOutstanding;
 
   const IntentCaptureScreen({
     super.key,
@@ -2198,6 +2440,8 @@ class IntentCaptureScreen extends StatefulWidget {
     required this.onSubmit,
     required this.onNoIntent,
     this.outstandingIntents = const [],
+    this.onContinueOutstanding,
+    this.onResolveOutstanding,
   });
 
   @override
@@ -2212,6 +2456,12 @@ class _IntentCaptureScreenState extends State<IntentCaptureScreen> {
     _controller.dispose();
     super.dispose();
   }
+
+  /// Hides the preset an outstanding intent came from, so two near-identical
+  /// pills never mean different things. Label must match too: a preset renamed
+  /// since is a different option and must stay available.
+  bool _isOutstanding(CapturePreset preset) => widget.outstandingIntents
+      .any((intent) => intent.presetId == preset.id && intent.text == preset.label);
 
   void _submitCustomText() => widget.onSubmit(_controller.text, 'custom');
 
@@ -2248,6 +2498,10 @@ class _IntentCaptureScreenState extends State<IntentCaptureScreen> {
                 child: LayoutBuilder(
                   builder: (context, constraints) {
                     return SingleChildScrollView(
+                      // The outstanding row can make this taller than a small
+                      // screen. Start from the bottom then, so what scrolls
+                      // out of view is the read-only title, not a button.
+                      reverse: widget.outstandingIntents.isNotEmpty,
                       child: ConstrainedBox(
                         constraints: BoxConstraints(minHeight: constraints.maxHeight),
                         child: IntrinsicHeight(
@@ -2260,12 +2514,20 @@ class _IntentCaptureScreenState extends State<IntentCaptureScreen> {
                                 style: TextStyle(color: Colors.white, fontSize: 24),
                               ),
                               const SizedBox(height: 32),
+                              for (final intent in widget.outstandingIntents) ...[
+                                OutstandingIntentRow(
+                                  intent: intent,
+                                  onContinue: () => widget.onContinueOutstanding?.call(intent),
+                                  onResolve: () => widget.onResolveOutstanding?.call(intent),
+                                ),
+                                const Divider(height: 32, color: Colors.white24),
+                              ],
                               Wrap(
                                 spacing: 12,
                                 runSpacing: 12,
                                 alignment: WrapAlignment.center,
                                 children: [
-                                  for (final preset in widget.presets)
+                                  for (final preset in widget.presets.where((p) => !_isOutstanding(p)))
                                     PresetPill(
                                       label: preset.label,
                                       onTap: () => widget.onSubmit(preset.label, 'preset', presetId: preset.id),

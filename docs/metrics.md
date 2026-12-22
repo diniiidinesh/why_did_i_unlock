@@ -671,6 +671,13 @@ is open is logged as skipped. Is that a coverage failure or a success (the bubbl
 already doing its job)? Materially changes any prompt-coverage number, and the
 `docs/erd/outstanding-intent-prompt-2026-08-15.md` work will change the answer.
 
+> **Changed by the outstanding-intent prompt (built 2026-12-22):** older bubbles are
+> now asked about, so these unlocks become `prompt_shown=1`. **C2 must adjust:**
+> tapping Continue writes no intent row, so it looks like an ignored prompt. An unlock
+> is an ask, not a fresh prompt, when an intent was open at the time (`declared_at` <
+> `unlocked_at` < `completed_at`, or still `open`; `lost` rows have no real end time).
+> Continue vs. ignored is not separable in the DB, only in problem-report breadcrumbs.
+
 **Q8 — `DayOneStats.load` is not day-1 scoped.** It reads a 30-day outcome window and
 the last 50 events for "most common reason". Fine for a recap screen; wrong if reused
 as a metrics source.

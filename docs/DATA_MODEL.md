@@ -84,9 +84,9 @@ write path structurally intact.
 
 Because the intent row is written at *declaration* time, the background isolate
 resolves the link with a stateless lookup: **the most recent `unlock_log` row with
-`prompt_shown=1`.** Unambiguous by construction — while a prompt is showing,
-subsequent unlocks are skipped as `overlay_active`, so two prompted unlocks are never
-adjacent. Survives process death and holds no state.
+`prompt_shown=1`.** Unambiguous by construction — a declaration can only come from the
+capture screen currently showing, and that screen's unlock is the latest prompted one.
+Survives process death and holds no state.
 
 Nullable. A null means "unresolvable," never a broken join.
 
@@ -181,7 +181,8 @@ is always valid regardless of whether presets have arrived yet.
 | `prompts_disabled` | master toggle off | common if used |
 | `cooldown` | within the cooldown of the last event | very common |
 | `probability` | random gate missed | very common |
-| `overlay_active` | a capture screen or bubble is already showing | common |
+| `overlay_active` | a capture screen is already showing, or a bubble whose intent is under 2 min old | common |
+| `continue_backoff` | a bubble is showing and we already asked "Still doing X?" within the last 2 min | common |
 | `no_permission` | overlay permission missing or revoked | rare — and the highest-value row here, because it is silent breakage becoming visible |
 | `invalid_screen_size` | native `getRealMetrics` returned 0×0, or channel args malformed | ~never |
 | `plugin_timeout` | `_withTimeout` fired — a plugin native call didn't return in 5s | ~never |
@@ -205,7 +206,10 @@ wrong at the platform layer.
 | Prompt shown, locked or powered off unanswered | `prompt_shown=1` | none |
 | Declared, restart or OEM kill before dismissing | `prompt_shown=1` | `open` → `lost` |
 | Relay fails at dismissal | `prompt_shown=1` | stays `open` → `lost` |
-| Bubble live, phone locked and unlocked again | `prompt_shown=0`, `overlay_active` | none (bubble stays) |
+| Bubble live, unlocked again, too fresh / asked recently | `prompt_shown=0`, `overlay_active` / `continue_backoff` | none (bubble stays) |
+| "Still doing X?" shown → Continue, or ignored | `prompt_shown=1` | none (row stays `open`) |
+| "Still doing X?" shown → ✓ | `prompt_shown=1` | old row `done` |
+| "Still doing X?" shown → something else declared | `prompt_shown=1` | old row `abandoned`, new row `open` |
 | Unlock while bubble snoozed | `prompt_shown=0`, `snooze_ended` | none (collapsed bubble restored) |
 | Screen wakes without unlocking | no row | none |
 | **Service dead (force-stop / OEM kill)** | **no rows** | none |
@@ -289,12 +293,9 @@ Columns present but unused, so the features below need **no further migration**:
 |---|---|
 | `intent_preset.tier` | Delay-to-reveal prompts — essentials instantly, the rest after a few seconds |
 | `intent_preset.allowed_packages` | App-restricted sessions (`UsageStatsManager`), sequenced after first Play approval |
-| `intent_log.status = 'open'` | Multi-intent prompting — showing outstanding work on a later unlock |
 
-`overlay_active` is retained as a distinct `skip_reason` value even though multi-intent
-will eventually stop producing it. Old rows stay interpretable: they simply cease to
-appear, and analysis buckets by date. No backfill, no migration, no row ever becomes
-retroactively wrong.
+`overlay_active` narrowed when the outstanding-intent prompt shipped: before it, every
+unlock over a live bubble was logged this way. Compare across that release by date.
 
 ## 11. Quiet hours
 

@@ -59,6 +59,53 @@ class ProbabilityPromptPolicy implements PromptPolicy {
   bool shouldPrompt(PromptContext ctx) => _random.nextDouble() < probability;
 }
 
+/// How old an outstanding intent must be before we question it, AND the
+/// minimum gap between two asks about it. One flat value for both, by
+/// decision — if it proves too chatty raise this number; do not add an
+/// escalating backoff (docs/erd/outstanding-intent-prompt-2026-08-15.md §5).
+const Duration outstandingPromptInterval = Duration(minutes: 2);
+
+/// What to do on an unlock while an intent is still outstanding.
+enum OutstandingPromptDecision {
+  ask,
+
+  /// Declared too recently to be worth questioning.
+  tooFresh,
+
+  /// Already asked within [outstandingPromptInterval].
+  askedRecently,
+
+  /// Probability is 0 — the user said "don't prompt me", not "prompt me less
+  /// randomly", so it is a hard off switch here too.
+  disabled,
+}
+
+/// Triage for the "Still doing X?" prompt (ERD §5). Deliberately takes the
+/// probability only as an off switch, never as a dice roll: skipping a
+/// question about a bubble the user can see just looks broken. The master
+/// toggle and quiet hours are checked earlier, by `_showCaptureScreen`.
+OutstandingPromptDecision decideOutstandingPrompt({
+  required DateTime now,
+  required DateTime declaredAt,
+  required DateTime? lastAskedAt,
+  required double probability,
+  Duration interval = outstandingPromptInterval,
+}) {
+  // Negative elapsed means the clock moved backwards. Counts as elapsed: one
+  // extra ask is far cheaper than staying silent until the clock catches up.
+  bool elapsedSince(DateTime from) {
+    final gap = now.difference(from);
+    return gap.isNegative || gap >= interval;
+  }
+
+  if (!elapsedSince(declaredAt)) return OutstandingPromptDecision.tooFresh;
+  if (probability <= 0) return OutstandingPromptDecision.disabled;
+  if (lastAskedAt != null && !elapsedSince(lastAskedAt)) {
+    return OutstandingPromptDecision.askedRecently;
+  }
+  return OutstandingPromptDecision.ask;
+}
+
 /// Suppresses prompts during a configured time-of-day window (e.g. 23:00-07:00
 /// — "don't nag me while I'm asleep"). Independent of cooldown/probability —
 /// see docs/DATA_MODEL.md §11. The window is a plain value from

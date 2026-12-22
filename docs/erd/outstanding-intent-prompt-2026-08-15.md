@@ -1,12 +1,42 @@
 # ERD — Outstanding-intent prompt ("continue or something else?")
 
-> Plan doc. Scoped 2026-08-15. **In progress:** §10 steps 1–2 (data layer)
-> landed 2026-12-04; steps 3–9 (relay, UI, triage) not yet built. Owner: Dinesh.
+> Plan doc. Scoped 2026-08-15. **Built, not yet
+> verified on a device:** §10 steps 1–2 landed 2026-12-04, steps 3–8 on
+> 2026-12-22. Step 9 is `docs/TEST_PLAN.md` 110–121. Owner: Dinesh.
 > Prerequisite: the `closeOverlay()` hang fix is **on `main`** (`0.6.3+13`).
 > See §7 Risks for why that ordering was not optional — it is satisfied.
 
 ## Update log
 
+- **2026-12-22** — **§10 steps 3–8 built** (relay, row, handlers, triage,
+  breadcrumbs). Row widget in `lib/outstanding_intent_row.dart`; policy in
+  `lib/prompt_policy.dart` (`outstandingPromptInterval`,
+  `decideOutstandingPrompt`); background entry point
+  `_askAboutOutstandingIntent` in `lib/main.dart`. `test/outstanding_intent_journey_test.dart`
+  runs the real background and overlay code together over a real SQLite file.
+  Where the build settled or changed something in the body below:
+  (1) **No "we asked" marker needed (§5).** While an intent is open every
+  prompt shows it, so `prompt_shown=1` after `declared_at` *is* an ask
+  (`IntentStore.lastAskedAt`). Consequence: a Continue leaves a prompted unlock
+  with no linked intent row, so "ignored prompts" must exclude asks — see
+  `docs/metrics.md` Q7.
+  (2) **Locking while the question is up restores the bubble** (changes F1/D9,
+  which expected a plain close). Otherwise ignoring the question would silently
+  cost the user their bubble.
+  (3) **Lost bubble: kept and offered.** An `open` row whose window was lost
+  shows as "Still doing · X" at the next normal prompt, and Continue rebuilds
+  its bubble from the row.
+  (4) **"Just Like That" leaves the intent open** and the bubble returns (§9.2).
+  (5) **No undo on ✓** (§9.7), matching the bubble's Done; the mitigation is a
+  separate 56dp target with a 16dp gap. Still open to change.
+  (6) **✓ with background unreachable (G10):** the row stays on screen.
+  (7) **Manual "show me the prompt now" sessions never show the row**, because
+  their answers aren't persisted.
+  (8) **Small screens (H1):** at 320×568 the row pushed "Just Like That" off
+  screen. With a row present the list now starts from the bottom, so the
+  read-only title scrolls away instead.
+  (9) The 0% "Never" guard exists, but Settings clamps probability to 25–100%,
+  so E8 can't be reached from the UI today.
 - **2026-12-04** — **§10 steps 1–2 built (data layer only, no UI).** Schema v3:
   `IntentStatus.lost` added, every historical `abandoned` row rewritten to
   `lost` in the migration, `idx_status` added; `sweepOpenToAbandoned()` →
@@ -575,12 +605,12 @@ and can land and soak before any UI exists.
 |---|---|---|
 | 1 ✅ | `IntentStore.openIntents({limit})` + tests | Pure data layer, no UI. Index on `status`. Verify on-device per the sqflite rule in `CLAUDE.md` §3 — a clean `flutter test` does **not** prove the Android DB path. |
 | 2 ✅ | **Schema v3: rename `abandoned`→`lost`, repurpose `abandoned`** + migration | §4c. Includes the mandatory history-rewrite `UPDATE`, the `sweepOpenToAbandoned`→`sweepOpenToLost` rename, and every call site in §4c.3. Land this **alone**, before any UI. |
-| 3 | Ride outstanding intents on the config reply | Extend `_replyActivePresetsToOverlay`; no new port, no second message (§4b). |
-| 4 | `'resolve'` message on `intentWritePort` + background handler | New outbound type (§4b). Fire-and-forget, idempotent on `clientId`. |
-| 5 | Render the outstanding row in `IntentCaptureScreen` | §4a. Includes duplicate-preset suppression and hit-target separation. Widget tests with 0 and 1 outstanding intents. |
-| 6 | Continue / ✓-resolve / replace handlers | Preserve vs. clear widget state (§6) — the two paths differ deliberately. |
-| 7 | Background triage: staleness floor + flat backoff + new `SkipReason`s | §5's four-state table is the spec. Both gates are one named tunable (2 min), not literals. Derive last-ask from `unlock_log` — a single `MAX()`, no new column, no counter. |
-| 8 | Breadcrumbs for the new decisions | `ProblemReportLog.recordBreadcrumb` via the existing relay, so a problem report shows continue/resolve/replace decisions. |
+| 3 ✅ | Ride outstanding intents on the config reply | Extend `_replyActivePresetsToOverlay`; no new port, no second message (§4b). |
+| 4 ✅ | `'resolve'` message on `intentWritePort` + background handler | New outbound type (§4b). Fire-and-forget, idempotent on `clientId`. |
+| 5 ✅ | Render the outstanding row in `IntentCaptureScreen` | §4a. Includes duplicate-preset suppression and hit-target separation. Widget tests with 0 and 1 outstanding intents. |
+| 6 ✅ | Continue / ✓-resolve / replace handlers | Preserve vs. clear widget state (§6) — the two paths differ deliberately. |
+| 7 ✅ | Background triage: staleness floor + flat backoff + new `SkipReason`s | §5's four-state table is the spec. Both gates are one named tunable (2 min), not literals. Derive last-ask from `unlock_log` — a single `MAX()`, no new column, no counter. |
+| 8 ✅ | Breadcrumbs for the new decisions | `ProblemReportLog.recordBreadcrumb` via the existing relay, so a problem report shows continue/resolve/replace decisions. |
 | 9 | On-device cases in `docs/TEST_PLAN.md` | §11 is the source list. Incl. reopen-failure fallback (§7.3). |
 
 ## 11. Test plan

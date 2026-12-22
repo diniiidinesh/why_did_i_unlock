@@ -393,3 +393,22 @@ exactly what desktop `flutter test` can't prove (`CLAUDE.md` §3, the WAL bug).
 |---|---|---|---|
 | 110 | Upgrade-install over a `0.6.4+17` install **that has at least one swept intent** | ❌ | Setup on the old build: declare an intent, force-stop (App info → Force stop), reopen → that row is now `abandoned`. Then install this build **over** it (no uninstall). Expect: app opens, History/Home load, unlock still prompts, a new intent declares and marks Done normally. Export CSV: the force-stopped row now says `lost`, nothing says `abandoned`. Home donut: the old Abandoned count has moved to a new **Lost** slice (muted brown); **Abandoned shows 0** (nothing writes it until the prompt UI ships). |
 
+### Outstanding-intent prompt — UI + triage (2026-12-22, unreleased)
+
+ERD §11 cases that need a real phone. The logic behind them is covered by
+`test/outstanding_intent_journey_test.dart`; what's unproven is Android's side —
+real windows, focus, timing. "Stale" = declared more than 2 minutes ago.
+
+| # | Case | Status | Notes / expected |
+|---|---|---|---|
+| 111 | Declare, lock, unlock within 2 min | ❌ | No prompt, bubble stays. |
+| 112 | Stale intent, unlock → tap the **row** | ❌ | "Still doing · X" with elapsed time. Bubble returns collapsed with the same text. Other apps still take touches and the keyboard. History has no new row. |
+| 113 | Stale intent, unlock → tap **✓** | ❌ | Row disappears, screen stays, bubble gone. Declare something new: one bubble. History shows the old one done. |
+| 114 | Stale intent, unlock → tap another preset; repeat with typed text | ❌ | One bubble, new text. Home donut: Abandoned +1. |
+| 115 | Stale intent, unlock → **Just Like That** | ❌ | Old bubble returns. |
+| 116 | Stale intent, unlock → lock without answering, unlock again | ❌ | Bubble is back, no second prompt within 2 min. |
+| 117 | 4 unlocks inside 90s with a stale intent | ❌ | Exactly one prompt. |
+| 118 | Fast lock/unlock 5+ times while the prompt is up; then rotate while it is up | ❌ | Never two windows, never a frozen screen, and prompts still appear afterwards. |
+| 119 | Open Beacon from the launcher, then repeat 112 | ❌ | Same result (guards the plugin messenger hijack). |
+| 120 | Prompts off, then quiet hours on, with a stale intent | ❌ | No prompt in either. |
+| 121 | ✓ vs row on the smallest phone available, one-handed | ❌ | Easy to hit the intended one. "Just Like That" visible without scrolling. |

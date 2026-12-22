@@ -1150,6 +1150,32 @@ void main() {
     });
   });
 
+  group('43. lastAskedAt (re-ask backoff input)', () {
+    final declared = DateTime.utc(2026, 1, 1, 10);
+    Future<void> prompted(DateTime at) => store.insertUnlock(unlockedAt: at, promptShown: true);
+    DateTime at(int minutes) => declared.add(Duration(minutes: minutes));
+
+    test('null when never asked, ignoring the prompt it was declared on', () async {
+      expect(await store.lastAskedAt(declaredAt: declared, now: at(5)), isNull);
+      await prompted(at(-1));
+      expect(await store.lastAskedAt(declaredAt: declared, now: at(5)), isNull);
+    });
+
+    test('latest prompted unlock since declaration; skips do not count', () async {
+      await prompted(at(3));
+      await prompted(at(6));
+      await store.insertUnlock(unlockedAt: at(7), promptShown: false, skipReason: SkipReason.continueBackoff);
+      expect(await store.lastAskedAt(declaredAt: declared, now: at(8)), at(6));
+      expect((await store.recentUnlocks()).first.skipReason, SkipReason.continueBackoff);
+    });
+
+    test('clock moved backwards: future rows ignored, later asks still counted', () async {
+      await prompted(at(3));
+      await prompted(at(-60));
+      expect(await store.lastAskedAt(declaredAt: declared, now: at(-59)), at(-60));
+    });
+  });
+
   group('42. openIntents', () {
     test('empty DB returns no open intents', () async {
       expect(await store.openIntents(), isEmpty);
