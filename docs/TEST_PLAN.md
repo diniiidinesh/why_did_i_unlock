@@ -398,6 +398,8 @@ exactly what desktop `flutter test` can't prove (`CLAUDE.md` §3, the WAL bug).
 ERD §11 cases that need a real phone. The logic behind them is covered by
 `test/outstanding_intent_journey_test.dart`; what's unproven is Android's side —
 real windows, focus, timing. "Stale" = declared more than 2 minutes ago.
+Dinesh, 2026-12-22, after the lock fix: "looks fine", without naming cases, so
+each stays ❌ until confirmed individually.
 
 | # | Case | Status | Notes / expected |
 |---|---|---|---|
@@ -412,3 +414,4 @@ real windows, focus, timing. "Stale" = declared more than 2 minutes ago.
 | 119 | Open Beacon from the launcher, then repeat 112 | ❌ | Same result (guards the plugin messenger hijack). |
 | 120 | Prompts off, then quiet hours on, with a stale intent | ❌ | No prompt in either. |
 | 121 | ✓ vs pill on the smallest phone available, one-handed | ❌ | Easy to hit the intended one. "Just Like That" visible without scrolling. |
+| 122 | After 112 and 116: About → Report a problem, read the email draft | ❌ | "Recent activity" has `asked about previous intent (set …, last asked …)`, `unanswered` after the lock, and `continued` after the pill tap. No intent text anywhere. |

@@ -18,7 +18,8 @@
 > 2. **[P0] Outstanding-intent prompt** — plan already written
 >    (`docs/erd/outstanding-intent-prompt-2026-08-15.md`). **Built
 >    2026-12-22, unreleased:** data layer, relay, UI and triage (ERD §10 steps
->    1–8). Remaining: on-device `TEST_PLAN.md` 110–121. **Promoted
+>    1–8), activity logging, versioned `0.6.5+18`. Remaining: on-device
+>    `TEST_PLAN.md` 110–122, then release. **Promoted
 >    on feedback evidence:** Vishishta's "my response isn't recorded and the app
 >    doesn't work on subsequent unlocks" and Rohit's "archive the prompt after a
 >    few hours" are both this gap. 48 of 109 unlocks in Dinesh's own export were

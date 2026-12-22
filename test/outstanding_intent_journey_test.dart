@@ -13,6 +13,7 @@ import 'package:why_did_i_unlock/bubble_widget.dart';
 import 'package:why_did_i_unlock/intent_store.dart';
 import 'package:why_did_i_unlock/main.dart';
 import 'package:why_did_i_unlock/outstanding_intent_row.dart';
+import 'package:why_did_i_unlock/problem_report.dart';
 
 /// Whole-flow tests for the outstanding-intent prompt: the REAL
 /// `backgroundMain` and the REAL `OverlayRoot`, talking over their real
@@ -56,6 +57,7 @@ void main() {
       defaultPresetsSeedVersionKey: defaultPresetsSeedVersion,
       ...prefs,
     });
+    await tester.runAsync(ProblemReportLog.clearForTest);
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(overlayChannel, (call) async {
       switch (call.method) {
         case 'checkPermission':
@@ -286,6 +288,31 @@ void main() {
     expect((await rows(tester, 'unlock_log')).last['prompt_shown'], 1);
   });
 
+  testWidgets('activity log says what was asked, when it was last asked and how it ended', (tester) async {
+    const time = r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ';
+    Future<void> expectLog(String pattern) async {
+      final log = (await tester.runAsync(ProblemReportLog.snapshotForEmail))!;
+      expect(log, matches(RegExp(pattern)));
+      expect(log, isNot(contains('Order food'))); // never the intent itself
+    }
+
+    await start(tester);
+    await reachPrompt(tester);
+    await expectLog('unlock → asked about previous intent \\(set $time, not asked before\\)');
+    await lock(tester);
+    await expectLog('outstanding intent → unanswered, bubble restored');
+    await unlock(tester);
+    await expectLog('unlock → asked about previous intent \\(set $time, last asked $time, unanswered\\)');
+    await tester.tap(pill());
+    await settle(tester);
+    await expectLog('outstanding intent → continued');
+    await unlock(tester);
+    await expectLog('unlock → skipped \\(continueBackoff, set $time, last asked $time\\)');
+    await age(tester, const Duration(minutes: 3));
+    await unlock(tester);
+    await expectLog('unlock → asked about previous intent \\(set $time, last asked $time\\)');
+  });
+
   testWidgets('a fresh intent is left alone', (tester) async {
     await start(tester);
     await unlock(tester);
@@ -329,6 +356,10 @@ void main() {
     await age(tester, const Duration(minutes: 5));
     await unlock(tester);
     expect(find.byType(OutstandingIntentRow), findsOneWidget);
+    expect(
+      await tester.runAsync(ProblemReportLog.snapshotForEmail),
+      contains('prompt included previous intent (set '),
+    );
     await tester.tap(pill());
     await settle(tester);
     expect(tester.widget<BubbleWidget>(find.byType(BubbleWidget)).intentText, 'Order food');

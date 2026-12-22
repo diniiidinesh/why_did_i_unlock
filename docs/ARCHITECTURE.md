@@ -235,6 +235,13 @@ stuck-overlay failure class:
 - Continue, "Just Like That" and lock all go through `_restoreOutstandingBubble()` →
   `_showBubbleWindow()`, so a failed reopen lands in `_abandonLostBubble()`.
 
+**Activity log for these prompts** (`ProblemReportLog.recordBreadcrumb`, times only, never
+intent text): `unlock → asked about previous intent (set …, last asked …)`, the same detail
+on `overlayActive`/`continueBackoff` skips, `unanswered` if the last ask ended in a lock,
+and `prompt included previous intent (…)` when a normal prompt offers a lost bubble's
+intent. The outcome is its own line: continued / done / replaced / unanswered / kept after
+"Just Like That". Writes are queued, because two at once used to erase each other.
+
 **Lock (T12):** `ACTION_SCREEN_OFF` → `UnlockReceiver` → `onPhoneLocked()` → `onLock` →
 logged, then, if `_overlayIsActive`, `_signalLockToOverlay()` sends over
 `lock_signal_port`. The overlay isolate's listener checks its own `_mode`: a live

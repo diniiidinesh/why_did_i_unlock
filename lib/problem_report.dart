@@ -47,7 +47,7 @@ class ProblemReportLog {
   static const breadcrumbsPrefsKey = 'problem_report_breadcrumbs_v1';
 
   /// Smaller cap than [maxStoredChars] on purpose — breadcrumbs are terse
-  /// one-liners, not stack traces, so this still holds ~15-20 recent events.
+  /// one-liners, not stack traces, so this still holds roughly the last 8-20 events.
   static const maxStoredBreadcrumbChars = 1000;
 
   /// Append one error. Safe to call from any isolate with plugin access
@@ -81,9 +81,22 @@ class ProblemReportLog {
   /// the `'breadcrumb'` relay message type in `backgroundMain`'s
   /// `intentWritePort` listener, since that already exists for the overlay's
   /// declare/dismiss/snooze relays and needed no new plumbing to reuse.
-  static Future<void> recordBreadcrumb(String engine, String message) async {
+  ///
+  /// Writes are queued: this is a read-modify-write, and events often arrive
+  /// in pairs ("continued" + "bubble showing"), where the second write would
+  /// otherwise erase the first.
+  static Future<void> recordBreadcrumb(String engine, String message) {
     final stamp = DateTime.now().toUtc().toIso8601String();
     final entry = '[$stamp|$engine] ${_clip(message, 200)}\n';
+    // Capped so one hung prefs call can't block every later entry.
+    return _breadcrumbQueue = _breadcrumbQueue.then(
+      (_) => _appendBreadcrumb(entry).timeout(const Duration(seconds: 5), onTimeout: () {}),
+    );
+  }
+
+  static Future<void> _breadcrumbQueue = Future<void>.value();
+
+  static Future<void> _appendBreadcrumb(String entry) async {
     try {
       final prefs = SharedPreferencesAsync();
       final prev = await prefs.getString(breadcrumbsPrefsKey) ?? '';
@@ -153,6 +166,9 @@ class ProblemReportLog {
   /// Test helper.
   @visibleForTesting
   static Future<void> clearForTest() async {
+    // Work queued by an earlier widget test sits in that test's fake clock,
+    // which never runs again, and would block everything queued behind it.
+    _breadcrumbQueue = Future<void>.value();
     await SharedPreferencesAsync().remove(prefsKey);
     await SharedPreferencesAsync().remove(breadcrumbsPrefsKey);
   }

@@ -1168,6 +1168,7 @@ Future<void> _logUnlock({
   required DateTime unlockedAt,
   required bool promptShown,
   SkipReason? skipReason,
+  String? askDetail,
 }) async {
   // Fire-and-forget, unconditional (not inside the try/store-gated block
   // below) — same "must never sit on the unlock path, must never suppress
@@ -1176,7 +1177,9 @@ Future<void> _logUnlock({
   // open" is itself exactly the kind of thing a breadcrumb trail should show.
   unawaited(ProblemReportLog.recordBreadcrumb(
     'background',
-    promptShown ? 'unlock → prompt shown' : 'unlock → skipped (${skipReason?.name ?? "unknown"})',
+    promptShown
+        ? (askDetail == null ? 'unlock → prompt shown' : 'unlock → asked about previous intent ($askDetail)')
+        : 'unlock → skipped (${[skipReason?.name ?? "unknown", ?askDetail].join(', ')})',
   ));
   try {
     final store = await _ensureIntentStore();
@@ -1190,6 +1193,45 @@ Future<void> _logUnlock({
     );
   } catch (e) {
     debugPrint('⚠️ Failed to log unlock (non-fatal): $e');
+  }
+}
+
+/// The activity log's view of an outstanding intent: when it was set and when
+/// we last asked about it. Times only, never the intent text. UTC, to match
+/// the log's own stamps.
+String _askDetailFor(IntentEvent intent, DateTime? lastAskedAt) {
+  String time(DateTime t) => '${t.toUtc().toIso8601String().substring(0, 19)}Z';
+  return [
+    'set ${time(intent.declaredAt)}',
+    lastAskedAt == null ? 'not asked before' : 'last asked ${time(lastAskedAt)}',
+    if (_unansweredAskClientId == intent.clientId) 'unanswered',
+  ].join(', ');
+}
+
+/// A normal prompt also shows a previous intent when its bubble was lost
+/// ([OverlayRoot]'s `_abandonLostBubble`). Notes that in the activity log.
+/// Runs after the prompt is up and logged, so it costs the unlock path nothing.
+Future<void> _logPreviousIntentOnPrompt(DateTime unlockedAt) async {
+  try {
+    final store = await _ensureIntentStore();
+    if (store == null) return;
+    final open = await _withTimeout('IntentStore.openIntents()', store.openIntents());
+    // Anything newer was declared on this very prompt.
+    if (open == null || open.isEmpty || !open.first.declaredAt.isBefore(unlockedAt)) return;
+    final lastAskedAt = await _withTimeout(
+      'IntentStore.lastAskedAt()',
+      store.lastAskedAt(
+        declaredAt: open.first.declaredAt,
+        // Excludes this prompt's own row.
+        now: unlockedAt.subtract(const Duration(milliseconds: 1)),
+      ),
+    );
+    await ProblemReportLog.recordBreadcrumb(
+      'background',
+      'prompt included previous intent (${_askDetailFor(open.first, lastAskedAt)})',
+    );
+  } catch (e) {
+    debugPrint('⚠️ Could not log previous intent (non-fatal): $e');
   }
 }
 
@@ -1270,14 +1312,19 @@ Future<void> _showCaptureScreen(int screenWidth, int screenHeight) async {
   // opened. See _overlayIsActive / _overlayClosedPortName for the full story
   // and docs/debug/sprint3-session-log-2026-07-22.txt for the evidence.
   if (_overlayIsActive) {
-    final skipReason = await _askAboutOutstandingIntent(
+    final (:skipReason, :askDetail) = await _askAboutOutstandingIntent(
       screenWidth,
       screenHeight,
       unlockedAt: unlockedAt,
       probability: settings.probability,
     );
     debugPrint(skipReason == null ? '🔁 Asked about the outstanding intent' : '🟡 Overlay already active, skipping (${skipReason.name})');
-    await _logUnlock(unlockedAt: unlockedAt, promptShown: skipReason == null, skipReason: skipReason);
+    await _logUnlock(
+      unlockedAt: unlockedAt,
+      promptShown: skipReason == null,
+      skipReason: skipReason,
+      askDetail: askDetail,
+    );
     return;
   }
 
@@ -1330,17 +1377,19 @@ Future<void> _showCaptureScreen(int screenWidth, int screenHeight) async {
     return;
   }
   await _logUnlock(unlockedAt: unlockedAt, promptShown: true);
+  unawaited(_logPreviousIntentOnPrompt(unlockedAt));
 }
 
 /// Unlock while the overlay is already up: if it is a bubble whose intent is
 /// old enough to question, swaps it for the capture screen with a "Still
-/// doing X?" row. Returns null if the prompt was shown, else why it wasn't.
+/// doing X?" row. `skipReason` is null if the prompt was shown, else why it
+/// wasn't; `askDetail` is for the activity log ([_askDetailFor]).
 /// Design: docs/erd/outstanding-intent-prompt-2026-08-15.md §5/§6.
 ///
 /// Every failure here leaves the bubble alone or resets [_overlayIsActive]
 /// (via [_presentCaptureOverlay]) — losing one bubble is acceptable, silently
 /// losing every later prompt is not.
-Future<SkipReason?> _askAboutOutstandingIntent(
+Future<({SkipReason? skipReason, String? askDetail})> _askAboutOutstandingIntent(
   int screenWidth,
   int screenHeight, {
   required DateTime unlockedAt,
@@ -1349,13 +1398,17 @@ Future<SkipReason?> _askAboutOutstandingIntent(
   bool bubbleIsUp() =>
       _overlayIsActive && _activeOverlayKind == _ActiveOverlayKind.bubble && !_overlayTransitioning;
 
+  String? askDetail;
+  ({SkipReason? skipReason, String? askDetail}) result(SkipReason? reason) =>
+      (skipReason: reason, askDetail: askDetail);
+
   final clientId = _bubbleClientId;
-  if (!bubbleIsUp() || clientId == null) return SkipReason.overlayActive;
+  if (!bubbleIsUp() || clientId == null) return result(SkipReason.overlayActive);
   try {
     final store = await _ensureIntentStore();
-    if (store == null) return SkipReason.overlayActive;
+    if (store == null) return result(SkipReason.overlayActive);
     final open = await _withTimeout('IntentStore.openIntents()', store.openIntents());
-    if (open == null || open.isEmpty || open.first.clientId != clientId) return SkipReason.overlayActive;
+    if (open == null || open.isEmpty || open.first.clientId != clientId) return result(SkipReason.overlayActive);
     final intent = open.first;
     // Fails closed on a timeout (unlike the cooldown read): a bubble is
     // already on screen, so staying quiet costs nothing.
@@ -1363,7 +1416,9 @@ Future<SkipReason?> _askAboutOutstandingIntent(
       'IntentStore.lastAskedAt()',
       store.lastAskedAt(declaredAt: intent.declaredAt, now: unlockedAt).then((at) => (at: at)),
     );
-    if (askedAt == null) return SkipReason.overlayActive;
+    if (askedAt == null) return result(SkipReason.overlayActive);
+    // Built before the ask below clears the "unanswered" flag.
+    askDetail = _askDetailFor(intent, askedAt.at);
     switch (decideOutstandingPrompt(
       now: unlockedAt,
       declaredAt: intent.declaredAt,
@@ -1371,11 +1426,11 @@ Future<SkipReason?> _askAboutOutstandingIntent(
       probability: probability,
     )) {
       case OutstandingPromptDecision.tooFresh:
-        return SkipReason.overlayActive;
+        return result(SkipReason.overlayActive);
       case OutstandingPromptDecision.disabled:
-        return SkipReason.probability;
+        return result(SkipReason.probability);
       case OutstandingPromptDecision.askedRecently:
-        return SkipReason.continueBackoff;
+        return result(SkipReason.continueBackoff);
       case OutstandingPromptDecision.ask:
         break;
     }
@@ -1386,21 +1441,21 @@ Future<SkipReason?> _askAboutOutstandingIntent(
     final overlayPort = IsolateNameServer.lookupPortByName(_overlayConfigPortName);
     // Re-checked after the awaits above: Done, a rotation or another unlock
     // may have got here first. No await between this and setting the guard.
-    if (overlayPort == null || !bubbleIsUp() || _bubbleClientId != clientId) return SkipReason.overlayActive;
+    if (overlayPort == null || !bubbleIsUp() || _bubbleClientId != clientId) return result(SkipReason.overlayActive);
     _overlayTransitioning = true;
     try {
       await _closeOverlayWindow('ask outstanding');
       overlayPort.send({'type': 'askOutstanding', 'intent': _outstandingFromEvent(intent).toMessage()});
       final shown = await _presentCaptureOverlay(screenWidth, screenHeight, manual: false);
-      if (!shown) return SkipReason.pluginTimeout;
+      if (!shown) return result(SkipReason.pluginTimeout);
       _unansweredAskClientId = null;
-      return null;
+      return result(null);
     } finally {
       _overlayTransitioning = false;
     }
   } catch (e) {
     debugPrint('⚠️ Outstanding-intent prompt failed (non-fatal): $e');
-    return SkipReason.overlayActive;
+    return result(SkipReason.overlayActive);
   }
 }
 

@@ -16,6 +16,9 @@
   is a caption above it, outside the pill; ✓ is a separate 48dp circle with a
   16dp gap. Behaviour unchanged: pill = continue, ✓ = done and stay for a new
   intent, any other choice = old intent `abandoned`, empty space = nothing.
+- **2026-12-22** — **Activity log extended** (Dinesh): each ask and skip now
+  records when the intent was set and when it was last asked about. See
+  `docs/ARCHITECTURE.md` §4. Versioned `0.6.5+18`.
 - **2026-12-22** — **Re-ask backoff now counts answered asks only** (found by
   Dinesh on-device). Locking with the question still up used to start the 2-min
   backoff, so the next unlock showed just the bubble. Now an unanswered question
