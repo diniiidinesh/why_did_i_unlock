@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'beacon_theme.dart';
+import 'preset_pill.dart';
 
 /// A previously-declared intent still `open` when a capture screen is shown.
 /// Just the fields the row and a bubble restore need, not the full DB row —
@@ -25,20 +26,20 @@ class OutstandingIntent {
   });
 
   factory OutstandingIntent.fromMessage(Map<dynamic, dynamic> message) => OutstandingIntent(
-        clientId: message['clientId'] as String,
-        text: message['text'] as String,
-        source: message['source'] as String? ?? 'custom',
-        declaredAt: DateTime.fromMillisecondsSinceEpoch(message['declaredAt'] as int),
-        presetId: message['presetId'] as int?,
-      );
+    clientId: message['clientId'] as String,
+    text: message['text'] as String,
+    source: message['source'] as String? ?? 'custom',
+    declaredAt: DateTime.fromMillisecondsSinceEpoch(message['declaredAt'] as int),
+    presetId: message['presetId'] as int?,
+  );
 
   Map<String, dynamic> toMessage() => {
-        'clientId': clientId,
-        'text': text,
-        'source': source,
-        'declaredAt': declaredAt.millisecondsSinceEpoch,
-        'presetId': presetId,
-      };
+    'clientId': clientId,
+    'text': text,
+    'source': source,
+    'declaredAt': declaredAt.millisecondsSinceEpoch,
+    'presetId': presetId,
+  };
 }
 
 /// "12 min", "1 hr 2 min", "25 hr". Clamps a negative gap (device clock moved
@@ -53,10 +54,11 @@ String formatElapsed(Duration elapsed) {
   return rest == 0 || hours >= 24 ? '$hours hr' : '$hours hr $rest min';
 }
 
-/// "Still doing · Order food  12 min  [✓]" — sits above the presets.
+/// The open intent, above the presets: a "Still doing · 12 min" caption, then
+/// the intent as the same [PresetPill] used below it, then a ✓.
 ///
-/// Continue and Done are separate widgets with a real gap, not an icon inside
-/// a tappable row: Done is destructive and has no undo, Continue is cheap
+/// Continue (pill) and Done (✓) are separate widgets with a real gap: Done is
+/// destructive and has no undo, Continue is cheap
 /// (docs/erd/outstanding-intent-prompt-2026-08-15.md §4a.1).
 class OutstandingIntentRow extends StatelessWidget {
   final OutstandingIntent intent;
@@ -74,68 +76,50 @@ class OutstandingIntentRow extends StatelessWidget {
     this.now,
   });
 
-  static const double _doneTarget = 56;
+  static const double _doneTarget = 48;
   static const double _gap = 16;
 
   @override
   Widget build(BuildContext context) {
     final elapsed = formatElapsed((now ?? DateTime.now()).difference(intent.declaredAt));
-    return Row(
+    return Column(
       children: [
-        Expanded(
-          child: Semantics(
-            button: true,
-            label: 'Continue: ${intent.text}, $elapsed',
-            excludeSemantics: true,
-            onTap: onContinue,
-            child: Material(
-              color: BeaconColors.amber.withValues(alpha: 0.16),
-              borderRadius: BorderRadius.circular(16),
-              child: InkWell(
+        ExcludeSemantics(
+          child: Text('Still doing · $elapsed', style: const TextStyle(color: Colors.white60, fontSize: 13)),
+        ),
+        const SizedBox(height: 8),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Flexible(
+              child: Semantics(
+                button: true,
+                label: 'Continue: ${intent.text}, $elapsed',
+                excludeSemantics: true,
                 onTap: onContinue,
-                borderRadius: BorderRadius.circular(16),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(minHeight: _doneTarget),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            'Still doing · ${intent.text}',
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(color: Colors.white, fontSize: 16),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Text(elapsed, style: const TextStyle(color: Colors.white60, fontSize: 13)),
-                      ],
-                    ),
+                child: PresetPill(label: intent.text, onTap: onContinue, maxLines: 2),
+              ),
+            ),
+            const SizedBox(width: _gap),
+            Semantics(
+              button: true,
+              label: 'Mark ${intent.text} done',
+              excludeSemantics: true,
+              onTap: onResolve,
+              child: Material(
+                color: BeaconColors.amber,
+                shape: const CircleBorder(),
+                child: InkWell(
+                  onTap: onResolve,
+                  customBorder: const CircleBorder(),
+                  child: const SizedBox.square(
+                    dimension: _doneTarget,
+                    child: Icon(Icons.check, color: BeaconColors.onAmber, size: 24),
                   ),
                 ),
               ),
             ),
-          ),
-        ),
-        const SizedBox(width: _gap),
-        Semantics(
-          button: true,
-          label: 'Mark ${intent.text} done',
-          excludeSemantics: true,
-          onTap: onResolve,
-          child: Material(
-            color: BeaconColors.amber,
-            shape: const CircleBorder(),
-            child: InkWell(
-              onTap: onResolve,
-              customBorder: const CircleBorder(),
-              child: const SizedBox.square(
-                dimension: _doneTarget,
-                child: Icon(Icons.check, color: BeaconColors.onAmber, size: 28),
-              ),
-            ),
-          ),
+          ],
         ),
       ],
     );

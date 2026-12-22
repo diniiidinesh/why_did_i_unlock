@@ -8,6 +8,11 @@
 
 ## Update log
 
+- **2026-12-22 (later)** — **Row restyled (Dinesh), supersedes the §4a sketch.**
+  The intent is now the same `PresetPill` as the presets; "Still doing · 12 min"
+  is a caption above it, outside the pill; ✓ is a separate 48dp circle with a
+  16dp gap. Behaviour unchanged: pill = continue, ✓ = done and stay for a new
+  intent, any other choice = old intent `abandoned`, empty space = nothing.
 - **2026-12-22** — **§10 steps 3–8 built** (relay, row, handlers, triage,
   breadcrumbs). Row widget in `lib/outstanding_intent_row.dart`; policy in
   `lib/prompt_policy.dart` (`outstandingPromptInterval`,

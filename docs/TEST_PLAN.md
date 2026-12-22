@@ -402,7 +402,7 @@ real windows, focus, timing. "Stale" = declared more than 2 minutes ago.
 | # | Case | Status | Notes / expected |
 |---|---|---|---|
 | 111 | Declare, lock, unlock within 2 min | ❌ | No prompt, bubble stays. |
-| 112 | Stale intent, unlock → tap the **row** | ❌ | "Still doing · X" with elapsed time. Bubble returns collapsed with the same text. Other apps still take touches and the keyboard. History has no new row. |
+| 112 | Stale intent, unlock → tap the **intent pill** | ❌ | "Still doing · 12 min" caption above a pill that looks like the presets. Tapping empty space first changes nothing. Bubble returns collapsed with the same text. Other apps still take touches and the keyboard. History has no new row. |
 | 113 | Stale intent, unlock → tap **✓** | ❌ | Row disappears, screen stays, bubble gone. Declare something new: one bubble. History shows the old one done. |
 | 114 | Stale intent, unlock → tap another preset; repeat with typed text | ❌ | One bubble, new text. Home donut: Abandoned +1. |
 | 115 | Stale intent, unlock → **Just Like That** | ❌ | Old bubble returns. |
@@ -411,4 +411,4 @@ real windows, focus, timing. "Stale" = declared more than 2 minutes ago.
 | 118 | Fast lock/unlock 5+ times while the prompt is up; then rotate while it is up | ❌ | Never two windows, never a frozen screen, and prompts still appear afterwards. |
 | 119 | Open Beacon from the launcher, then repeat 112 | ❌ | Same result (guards the plugin messenger hijack). |
 | 120 | Prompts off, then quiet hours on, with a stale intent | ❌ | No prompt in either. |
-| 121 | ✓ vs row on the smallest phone available, one-handed | ❌ | Easy to hit the intended one. "Just Like That" visible without scrolling. |
+| 121 | ✓ vs pill on the smallest phone available, one-handed | ❌ | Easy to hit the intended one. "Just Like That" visible without scrolling. |

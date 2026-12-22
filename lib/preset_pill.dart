@@ -11,11 +11,15 @@ class PresetPill extends StatelessWidget {
   final VoidCallback onTap;
   final bool selected;
 
+  /// Ellipsizes past this many lines. Null (presets, capped at 40 chars) wraps.
+  final int? maxLines;
+
   const PresetPill({
     super.key,
     required this.label,
     required this.onTap,
     this.selected = false,
+    this.maxLines,
   });
 
   @override
@@ -29,7 +33,11 @@ class PresetPill extends StatelessWidget {
         shape: const StadiumBorder(),
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
       ),
-      child: Text(label),
+      child: Text(
+        label,
+        maxLines: maxLines,
+        overflow: maxLines == null ? null : TextOverflow.ellipsis,
+      ),
     );
   }
 }

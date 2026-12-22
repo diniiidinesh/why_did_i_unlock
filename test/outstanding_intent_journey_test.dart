@@ -146,6 +146,7 @@ void main() {
 
   Future<Object?> lastSkip(WidgetTester tester) async => (await rows(tester, 'unlock_log')).last['skip_reason'];
 
+  Finder pill() => find.descendant(of: find.byType(OutstandingIntentRow), matching: find.text('Order food'));
   Finder done() => find.descendant(of: find.byType(OutstandingIntentRow), matching: find.byIcon(Icons.check));
 
   testWidgets('continue brings the same bubble back and writes nothing', (tester) async {
@@ -153,10 +154,10 @@ void main() {
     await reachPrompt(tester);
     final before = await rows(tester, 'intent_log');
     // The matching preset is hidden below the row; the others stay.
-    expect(find.text('Order food'), findsNothing);
+    expect(find.text('Order food'), findsOneWidget);
     expect(find.text('Check mail'), findsOneWidget);
 
-    await tester.tap(find.textContaining('Still doing'));
+    await tester.tap(pill());
     await settle(tester);
 
     expect(tester.widget<BubbleWidget>(find.byType(BubbleWidget)).intentText, 'Order food');
@@ -194,6 +195,27 @@ void main() {
     await declare(tester, 'Check mail');
     expect(await statuses(tester), ['abandoned', 'open']);
     expect(tester.widget<BubbleWidget>(find.byType(BubbleWidget)).intentText, 'Check mail');
+  });
+
+  testWidgets('typing something else abandons the old intent too', (tester) async {
+    await start(tester);
+    await reachPrompt(tester);
+    await tester.enterText(find.byType(TextField), 'Buy milk');
+    await tester.tap(find.text('OK'));
+    await settle(tester);
+    expect(await statuses(tester), ['abandoned', 'open']);
+    await tester.pump(const Duration(seconds: 3));
+    await settle(tester);
+  });
+
+  testWidgets('tapping empty space leaves the prompt and the intent alone', (tester) async {
+    await start(tester);
+    await reachPrompt(tester);
+    await tester.tapAt(const Offset(10, 10));
+    await settle(tester);
+    expect(find.byType(OutstandingIntentRow), findsOneWidget);
+    expect(await statuses(tester), ['open']);
+    expect(calls, isEmpty);
   });
 
   testWidgets('a double-tapped preset declares once', (tester) async {
@@ -260,7 +282,7 @@ void main() {
     await start(tester);
     await reachPrompt(tester);
     failShow = true;
-    await tester.tap(find.textContaining('Still doing'));
+    await tester.tap(pill());
     await settle(tester);
     expect(find.byType(BubbleWidget), findsNothing);
     expect(await statuses(tester), ['open']);
@@ -270,7 +292,7 @@ void main() {
     await age(tester, const Duration(minutes: 5));
     await unlock(tester);
     expect(find.byType(OutstandingIntentRow), findsOneWidget);
-    await tester.tap(find.textContaining('Still doing'));
+    await tester.tap(pill());
     await settle(tester);
     expect(tester.widget<BubbleWidget>(find.byType(BubbleWidget)).intentText, 'Order food');
   });
