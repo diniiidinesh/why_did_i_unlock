@@ -35,7 +35,7 @@ If the code isn't on a remote yet, push it to a private repo first — never lea
 ## 3. Flutter SDK
 
 1. Confirm the target folder is clean: create `C:\src` if it doesn't exist. Do **not** install under `C:\Program Files` or any admin-only path — Flutter needs to write to its own cache and will throw "installed in a protected folder" errors otherwise.
-2. Download the latest **stable** bundle from https://docs.flutter.dev/install (Windows → Android), named like `flutter_windows_<version>-stable.zip`.
+2. Download a **3.47.x stable** bundle (3.50+ refuses this project's Gradle/AGP/Kotlin versions until [the build-tools upgrade](erd/android-toolchain-upgrade-2026-12-22.md) lands) from https://docs.flutter.dev/install (Windows → Android), named like `flutter_windows_<version>-stable.zip`.
 3. Extract to `C:\src` via PowerShell (avoids the double-nested-folder mistake File Explorer sometimes makes):
 
    ```powershell
@@ -107,7 +107,7 @@ flutter pub get       # install dependencies
 flutter run           # build & launch on the connected phone
 ```
 
-If `flutter pub get` fails on an SDK-constraint error, your Flutter is too old for this project's Dart `^3.11.5` requirement → `flutter upgrade`.
+If `flutter pub get` fails on an SDK-constraint error, your Flutter is too old for this project's Dart `^3.11.5` requirement → install 3.47.x (not 3.50+ yet, see §3).
 
 ---
 
