@@ -41,6 +41,14 @@ void main() {
     expect(snap, contains('unlock → prompt shown'));
   });
 
+  test('breadcrumbs recorded at the same moment are all kept, in order', () async {
+    await Future.wait([
+      for (var i = 0; i < 5; i++) ProblemReportLog.recordBreadcrumb('background', 'burst #$i'),
+    ]);
+    final body = await ProblemReportLog.snapshotForEmail();
+    expect(RegExp(r'burst #\d').allMatches(body).map((m) => m[0]), [for (var i = 0; i < 5; i++) 'burst #$i']);
+  });
+
   test('no "Recent activity" header when there are no breadcrumbs', () async {
     final snap = await ProblemReportLog.snapshotForEmail();
     expect(snap, isNot(contains('Recent activity:')));

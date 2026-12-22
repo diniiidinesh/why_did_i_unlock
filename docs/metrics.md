@@ -644,6 +644,13 @@ engine never restarts stays `open` forever; one on an OEM that kills aggressivel
 marked `abandoned` even if the user simply hadn't finished. Should abandonment be
 time-based (open > N hours) so it means the same thing on every device?
 
+> **Partly answered by schema v3 (2026-12-04):** the sweep now writes `lost`, and
+> `abandoned` is reserved for the user consciously replacing an open intent via the
+> outstanding-intent prompt — so once that prompt ships, `abandoned` *is* observed
+> user behaviour. The "stays `open` forever on a phone that never restarts" half
+> remains, but the prompt itself is what will surface those rows to the user.
+> See `docs/DATA_MODEL.md` §4.
+
 **Q3 — Snooze records nothing.** In-memory `Timer` + `_SnoozeSession`; a process
 death loses it silently and leaves the row `open`. Should snooze persist?
 
@@ -663,6 +670,13 @@ user *was* re-engaged, but the funnel counts it as "not prompted". Intended?
 is open is logged as skipped. Is that a coverage failure or a success (the bubble was
 already doing its job)? Materially changes any prompt-coverage number, and the
 `docs/erd/outstanding-intent-prompt-2026-08-15.md` work will change the answer.
+
+> **Changed by the outstanding-intent prompt (built 2026-12-22):** older bubbles are
+> now asked about, so these unlocks become `prompt_shown=1`. **C2 must adjust:**
+> tapping Continue writes no intent row, so it looks like an ignored prompt. An unlock
+> is an ask, not a fresh prompt, when an intent was open at the time (`declared_at` <
+> `unlocked_at` < `completed_at`, or still `open`; `lost` rows have no real end time).
+> Continue vs. ignored is not separable in the DB, only in problem-report breadcrumbs.
 
 **Q8 — `DayOneStats.load` is not day-1 scoped.** It reads a 30-day outcome window and
 the last 50 events for "most common reason". Fine for a recap screen; wrong if reused

@@ -497,6 +497,16 @@ AGP-bump entry.
 - [ ] Confirm the App bundle detail page's Optimization/Shrinking/
       Obfuscation percentages actually improve over build 16's.
 
+**Build 18 (0.6.5+18) — outstanding-intent prompt.** No new permission or
+dependency, nothing new leaves the device, so Data Safety is unchanged. Adds a
+one-way database upgrade (schema v3).
+- [ ] `docs/TEST_PLAN.md` 110–122 on a real phone; **110 (upgrade over build 17
+      data) is the release blocker.**
+- [ ] `flutter analyze` / `flutter test` on Dinesh's toolchain.
+- [ ] Build: `flutter build appbundle --release`.
+- [ ] Upload AAB to Play Console (production track).
+- [ ] Upload `mapping.txt` as the deobfuscation file.
+
 ### "Continuously opted-in" trap
 
 - Inviting 12 emails is not enough — they must **accept and stay** opted in.

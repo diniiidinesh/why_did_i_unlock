@@ -176,4 +176,41 @@ void main() {
       expect(policy.shouldPrompt(PromptContext(now: DateTime.utc(2026, 1, 1, 12))), isTrue);
     });
   });
+
+  group('decideOutstandingPrompt', () {
+    final now = DateTime.utc(2026, 1, 1, 12);
+    OutstandingPromptDecision decide({
+      required Duration age,
+      Duration? sinceAsk,
+      double probability = 1,
+    }) =>
+        decideOutstandingPrompt(
+          now: now,
+          declaredAt: now.subtract(age),
+          lastAskedAt: sinceAsk == null ? null : now.subtract(sinceAsk),
+          probability: probability,
+        );
+    const min = Duration(minutes: 1);
+
+    test('staleness floor, inclusive at the interval', () {
+      expect(decide(age: outstandingPromptInterval - const Duration(seconds: 1)), OutstandingPromptDecision.tooFresh);
+      expect(decide(age: outstandingPromptInterval), OutstandingPromptDecision.ask);
+    });
+
+    test('re-ask backoff is flat however old the intent is', () {
+      expect(decide(age: min * 60, sinceAsk: min), OutstandingPromptDecision.askedRecently);
+      expect(decide(age: min * 60, sinceAsk: outstandingPromptInterval), OutstandingPromptDecision.ask);
+    });
+
+    test('probability is an off switch at 0, never a dice roll', () {
+      expect(decide(age: min * 5, probability: 0), OutstandingPromptDecision.disabled);
+      for (var i = 0; i < 200; i++) {
+        expect(decide(age: min * 5, probability: 0.25), OutstandingPromptDecision.ask);
+      }
+    });
+
+    test('a clock moved backwards does not silence the prompt', () {
+      expect(decide(age: -min * 60), OutstandingPromptDecision.ask);
+    });
+  });
 }

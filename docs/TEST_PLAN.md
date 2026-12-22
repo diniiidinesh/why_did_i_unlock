@@ -382,3 +382,36 @@ Merged PRs #23 + #24. Shade posting + tap-opens-recap feel-passed 2026-08-16; re
 | 107 | Onboarding walkthrough: caption reads above the animation | ✅ | `lib/walkthrough.dart` — per-beat caption ("You unlock.", "Beacon asks why.", etc.) now renders right below Skip, before the animated phone stage, instead of below it. Confirmed on-device 2026-08-27. |
 | 108 | Release build sanity after explicit R8/shrinkResources config | ✅ | Dinesh ran the `--release` build with `isMinifyEnabled`/`isShrinkResources` enabled on-device, confirmed fine — no shrinking-induced crash/regression observed. Not yet a case-by-case pass of every feature (unlock/bubble/notifications/report-a-problem) specifically re-verified post-shrinking; flag anything odd if it surfaces. `flutter analyze`/`flutter test` still to be run (CLAUDE.md §7 division of labor). |
 | 109 | Overlay FGS notification (bubble's own shade item) shows the Beacon icon | ✅ | Notification audit found on 2026-08-27 by a shade screenshot: the `flutter_overlay_window` fork's own foreground-service notification (title "Beacon", content = declared intent text, e.g. "Kite") was rendering with no visible icon — `ic_launcher` (adaptive) can't be a notification small icon, same failure class as case 91's day-1-icon fix. Patched the fork to prefer `ic_stat_beacon`. Confirmed on-device 2026-08-27 — icon now shows correctly. |
+
+### Outstanding-intent prompt — data layer, schema v3 (2026-12-04, unreleased)
+
+Steps 1–2 of `docs/erd/outstanding-intent-prompt-2026-08-15.md` §10. No UI
+change yet, so the only on-device risk is the migration itself — which is
+exactly what desktop `flutter test` can't prove (`CLAUDE.md` §3, the WAL bug).
+
+| # | Case | Status | Notes / expected |
+|---|---|---|---|
+| 110 | Upgrade-install over a `0.6.4+17` install **that has at least one swept intent** | ❌ | Setup on the old build: declare an intent, force-stop (App info → Force stop), reopen → that row is now `abandoned`. Then install this build **over** it (no uninstall). Expect: app opens, History/Home load, unlock still prompts, a new intent declares and marks Done normally. Export CSV: the force-stopped row now says `lost`, nothing says `abandoned`. Home donut: the old Abandoned count has moved to a new **Lost** slice (muted brown); **Abandoned shows 0** (nothing writes it until the prompt UI ships). |
+
+### Outstanding-intent prompt — UI + triage (2026-12-22, unreleased)
+
+ERD §11 cases that need a real phone. The logic behind them is covered by
+`test/outstanding_intent_journey_test.dart`; what's unproven is Android's side —
+real windows, focus, timing. "Stale" = declared more than 2 minutes ago.
+Dinesh, 2026-12-22, after the lock fix: "looks fine", without naming cases, so
+each stays ❌ until confirmed individually.
+
+| # | Case | Status | Notes / expected |
+|---|---|---|---|
+| 111 | Declare, lock, unlock within 2 min | ❌ | No prompt, bubble stays. |
+| 112 | Stale intent, unlock → tap the **intent pill** | ❌ | "Still doing", the intent pill and ✓ on one line. Also try a long typed intent: cut with "…", ✓ still in place. Tapping empty space first changes nothing. Bubble returns collapsed with the same text. Other apps still take touches and the keyboard. History has no new row. |
+| 113 | Stale intent, unlock → tap **✓** | ❌ | Row disappears, screen stays, bubble gone. Declare something new: one bubble. History shows the old one done. |
+| 114 | Stale intent, unlock → tap another preset; repeat with typed text | ❌ | One bubble, new text. Home donut: Abandoned +1. |
+| 115 | Stale intent, unlock → **Just Like That** | ❌ | Old bubble returns. |
+| 116 | Stale intent, unlock → lock without answering, unlock again (both slowly and as fast as possible) | ❌ | The "Still doing" screen appears again, every time, until you answer it. Then tap the pill, lock, unlock: bubble only, for 2 min. |
+| 117 | Stale intent, unlock → tap the pill, then 3 more unlocks inside 90s | ❌ | No further prompt. |
+| 118 | Fast lock/unlock 5+ times while the prompt is up; then rotate while it is up | ❌ | Never two windows, never a frozen screen, and prompts still appear afterwards. |
+| 119 | Open Beacon from the launcher, then repeat 112 | ❌ | Same result (guards the plugin messenger hijack). |
+| 120 | Prompts off, then quiet hours on, with a stale intent | ❌ | No prompt in either. |
+| 121 | ✓ vs pill on the smallest phone available, one-handed | ❌ | Easy to hit the intended one. "Just Like That" visible without scrolling. |
+| 122 | After 112 and 116: About → Report a problem, read the email draft | ❌ | "Recent activity" has `asked about previous intent (set …, last asked …)`, `unanswered` after the lock, and `continued` after the pill tap. No intent text anywhere. |

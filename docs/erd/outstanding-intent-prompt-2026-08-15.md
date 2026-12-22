@@ -1,11 +1,91 @@
 # ERD — Outstanding-intent prompt ("continue or something else?")
 
-> Plan doc. Scoped 2026-08-15, **not yet built**. Owner: Dinesh.
+> Plan doc. Scoped 2026-08-15. **Built, not yet
+> verified on a device:** §10 steps 1–2 landed 2026-12-04, steps 3–8 on
+> 2026-12-22. Step 9 is `docs/TEST_PLAN.md` 110–121. Owner: Dinesh.
 > Prerequisite: the `closeOverlay()` hang fix is **on `main`** (`0.6.3+13`).
 > See §7 Risks for why that ordering was not optional — it is satisfied.
 
 ## Update log
 
+- **2026-12-22 (final look)** — Row is now one line, label → pill → outlined ✓,
+  with elapsed time spoken but not drawn (settles §9.3 for now). Spec:
+  `still-doing-row-design-2026-12-22.md`. Supersedes the entry below.
+- **2026-12-22 (later)** — **Row restyled (Dinesh), supersedes the §4a sketch.**
+  The intent is now the same `PresetPill` as the presets; "Still doing · 12 min"
+  is a caption above it, outside the pill; ✓ is a separate 48dp circle with a
+  16dp gap. Behaviour unchanged: pill = continue, ✓ = done and stay for a new
+  intent, any other choice = old intent `abandoned`, empty space = nothing.
+- **2026-12-22** — **Activity log extended** (Dinesh): each ask and skip now
+  records when the intent was set and when it was last asked about. See
+  `docs/ARCHITECTURE.md` §4. Versioned `0.6.5+18`.
+- **2026-12-22** — **Re-ask backoff now counts answered asks only** (found by
+  Dinesh on-device). Locking with the question still up used to start the 2-min
+  backoff, so the next unlock showed just the bubble. Now an unanswered question
+  is asked again on every unlock until answered; Continue and "Just Like That"
+  still start the backoff. **Changes §5's re-ask gate, E4** (one prompt per
+  burst only once answered). Also fixed: an unlock arriving before the lock had
+  been handled skipped the prompt, with or without an outstanding intent;
+  it now waits for the overlay's `lockHandled` message.
+- **2026-12-22** — **§10 steps 3–8 built** (relay, row, handlers, triage,
+  breadcrumbs). Row widget in `lib/outstanding_intent_row.dart`; policy in
+  `lib/prompt_policy.dart` (`outstandingPromptInterval`,
+  `decideOutstandingPrompt`); background entry point
+  `_askAboutOutstandingIntent` in `lib/main.dart`. `test/outstanding_intent_journey_test.dart`
+  runs the real background and overlay code together over a real SQLite file.
+  Where the build settled or changed something in the body below:
+  (1) **No "we asked" marker needed (§5).** While an intent is open every
+  prompt shows it, so `prompt_shown=1` after `declared_at` *is* an ask
+  (`IntentStore.lastAskedAt`). Consequence: a Continue leaves a prompted unlock
+  with no linked intent row, so "ignored prompts" must exclude asks — see
+  `docs/metrics.md` Q7.
+  (2) **Locking while the question is up restores the bubble** (changes F1/D9,
+  which expected a plain close). Otherwise ignoring the question would silently
+  cost the user their bubble.
+  (3) **Lost bubble: kept and offered.** An `open` row whose window was lost
+  shows as "Still doing · X" at the next normal prompt, and Continue rebuilds
+  its bubble from the row.
+  (4) **"Just Like That" leaves the intent open** and the bubble returns (§9.2).
+  (5) **No undo on ✓** (§9.7), matching the bubble's Done; the mitigation is a
+  separate 56dp target with a 16dp gap. Still open to change.
+  (6) **✓ with background unreachable (G10):** the row stays on screen.
+  (7) **Manual "show me the prompt now" sessions never show the row**, because
+  their answers aren't persisted.
+  (8) **Small screens (H1):** at 320×568 the row pushed "Just Like That" off
+  screen. With a row present the list now starts from the bottom, so the
+  read-only title scrolls away instead.
+  (9) The 0% "Never" guard exists, but Settings clamps probability to 25–100%,
+  so E8 can't be reached from the UI today.
+- **2026-12-04** — **§10 steps 1–2 built (data layer only, no UI).** Schema v3:
+  `IntentStatus.lost` added, every historical `abandoned` row rewritten to
+  `lost` in the migration, `idx_status` added; `sweepOpenToAbandoned()` →
+  `sweepOpenToLost()`; new `openIntents({limit = 1})` and
+  `markIntentAbandoned()` (the replace path's write, mirroring
+  `markIntentDone`'s open-only guard). §11a A1–A5/A10-style and §11b B1/B2/B5–B7
+  covered in `test/intent_store_test.dart` groups 40–42; `flutter test` 300
+  pass. **Still needs the on-device upgrade-install check** (`docs/TEST_PLAN.md`
+  case 110) before any UI is built on it. Three things decided or found while
+  building:
+  (1) **Copy: the row prefix is `Still doing ·`, not `Still ·`** (Dinesh) — reads
+  as a question about the activity, not just a label. Updated in §4a, §8 and
+  §11c below.
+  (2) **Home donut: `lost` gets its own slice, separate from Abandoned**
+  (Dinesh, same day — first built folded, then split). New
+  `OutcomeCategory.intentLost`, labelled **Lost**, muted brown, after Abandoned.
+  Reason: pooling them would let app reliability (OEM kills, reboots) pass as
+  user behaviour — `docs/metrics.md` Q2. **Visible consequence on upgrade:**
+  every historical sweep moves from Abandoned to Lost, and Abandoned reads 0
+  until the replace path (step 6) exists — so this should ship with the UI, not
+  before it. `outcomeBreakdown()` also now returns one entry per category (it
+  previously returned one per `(kind, status)` group; Home and `DayOneStats`
+  summed, so no user-visible bug, but a map-based caller would undercount).
+  (3) **Interaction to handle in step 6:** `_abandonLostBubble()` leaves the
+  row `open` (correctly — it is neither done nor user-abandoned) until the next
+  engine start. Once `openIntents()` feeds the capture screen, that row **will**
+  surface as "Still doing · X" on the next unlock even though its bubble is
+  gone. Arguably the right outcome (the user gets to resolve it honestly), but
+  it must be a decision, not an accident — and if kept, a Continue on such a
+  row must reopen a bubble rather than assume one exists.
 - **2026-08-28** — **Design decisions taken by Dinesh; §4a, §4c, §5, §9 and §11
   rewritten.** (1) UI is no longer `[Continue] [Something else]` buttons — the
   outstanding intent becomes a **selectable row with a resolve affordance**,
@@ -93,7 +173,7 @@ the screen, with a resolve affordance attached:
   What are you unlocking for?
 
   ┌───────────────────────────────────────────┐
-  │  Still · Order food        12 min    [ ✓ ]│   row tap → continue
+  │  Still doing · Order food  12 min    [ ✓ ]│   row tap → continue
   └───────────────────────────────────────────┘   ✓ tap  → mark done
   ─────────────────────────────────────────────
   [ Check mail ]     [ Message someone ]
@@ -135,7 +215,7 @@ Treat it as new surface area, not a UI rearrangement.
 2. **Duplicate-label ambiguity.** If the outstanding intent came *from* a preset
    ("Order food"), that same preset also renders below, so two visually similar
    pills carry different semantics (continue the existing one vs. declare a fresh
-   one). Mitigation: the `Still ·` prefix plus distinct chrome on the top row,
+   one). Mitigation: the `Still doing ·` prefix plus distinct chrome on the top row,
    **and** suppressing the exact-matching preset from the list below when
    `preset_id` matches. Do not rely on chrome alone.
 
@@ -422,9 +502,9 @@ Secondary risks:
 
 ## 8. Timer compatibility (next piece of work)
 
-This design should make the timer *better*, not harder: "Still on Timeline —
-47 min elapsed, 15 min over" is a materially stronger question than "Still on
-Timeline?". `OutstandingIntent.declaredAt` already carries what an elapsed
+This design should make the timer *better*, not harder: "Still doing ·
+Timeline — 47 min elapsed, 15 min over" is a materially stronger question than
+"Still doing · Timeline?". `OutstandingIntent.declaredAt` already carries what an elapsed
 display needs; a timer adds a target/deadline field alongside it. No decision
 here should foreclose that.
 
@@ -542,14 +622,14 @@ and can land and soak before any UI exists.
 
 | # | Task | Notes |
 |---|---|---|
-| 1 | `IntentStore.openIntents({limit})` + tests | Pure data layer, no UI. Index on `status`. Verify on-device per the sqflite rule in `CLAUDE.md` §3 — a clean `flutter test` does **not** prove the Android DB path. |
-| 2 | **Schema v3: rename `abandoned`→`lost`, repurpose `abandoned`** + migration | §4c. Includes the mandatory history-rewrite `UPDATE`, the `sweepOpenToAbandoned`→`sweepOpenToLost` rename, and every call site in §4c.3. Land this **alone**, before any UI. |
-| 3 | Ride outstanding intents on the config reply | Extend `_replyActivePresetsToOverlay`; no new port, no second message (§4b). |
-| 4 | `'resolve'` message on `intentWritePort` + background handler | New outbound type (§4b). Fire-and-forget, idempotent on `clientId`. |
-| 5 | Render the outstanding row in `IntentCaptureScreen` | §4a. Includes duplicate-preset suppression and hit-target separation. Widget tests with 0 and 1 outstanding intents. |
-| 6 | Continue / ✓-resolve / replace handlers | Preserve vs. clear widget state (§6) — the two paths differ deliberately. |
-| 7 | Background triage: staleness floor + flat backoff + new `SkipReason`s | §5's four-state table is the spec. Both gates are one named tunable (2 min), not literals. Derive last-ask from `unlock_log` — a single `MAX()`, no new column, no counter. |
-| 8 | Breadcrumbs for the new decisions | `ProblemReportLog.recordBreadcrumb` via the existing relay, so a problem report shows continue/resolve/replace decisions. |
+| 1 ✅ | `IntentStore.openIntents({limit})` + tests | Pure data layer, no UI. Index on `status`. Verify on-device per the sqflite rule in `CLAUDE.md` §3 — a clean `flutter test` does **not** prove the Android DB path. |
+| 2 ✅ | **Schema v3: rename `abandoned`→`lost`, repurpose `abandoned`** + migration | §4c. Includes the mandatory history-rewrite `UPDATE`, the `sweepOpenToAbandoned`→`sweepOpenToLost` rename, and every call site in §4c.3. Land this **alone**, before any UI. |
+| 3 ✅ | Ride outstanding intents on the config reply | Extend `_replyActivePresetsToOverlay`; no new port, no second message (§4b). |
+| 4 ✅ | `'resolve'` message on `intentWritePort` + background handler | New outbound type (§4b). Fire-and-forget, idempotent on `clientId`. |
+| 5 ✅ | Render the outstanding row in `IntentCaptureScreen` | §4a. Includes duplicate-preset suppression and hit-target separation. Widget tests with 0 and 1 outstanding intents. |
+| 6 ✅ | Continue / ✓-resolve / replace handlers | Preserve vs. clear widget state (§6) — the two paths differ deliberately. |
+| 7 ✅ | Background triage: staleness floor + flat backoff + new `SkipReason`s | §5's four-state table is the spec. Both gates are one named tunable (2 min), not literals. Derive last-ask from `unlock_log` — a single `MAX()`, no new column, no counter. |
+| 8 ✅ | Breadcrumbs for the new decisions | `ProblemReportLog.recordBreadcrumb` via the existing relay, so a problem report shows continue/resolve/replace decisions. |
 | 9 | On-device cases in `docs/TEST_PLAN.md` | §11 is the source list. Incl. reopen-failure fallback (§7.3). |
 
 ## 11. Test plan
@@ -600,7 +680,7 @@ The whole of §4c.1 lives or dies here. Build a **real v2 DB file** (as
 | # | Case | Expected |
 |---|---|---|
 | C1 | `outstandingIntents: []` | Screen renders exactly as today — no row, no divider, no layout shift |
-| C2 | One outstanding intent | Row renders above presets with `Still ·` prefix, text, elapsed, ✓ |
+| C2 | One outstanding intent | Row renders above presets with `Still doing ·` prefix, text, elapsed, ✓ |
 | C3 | 🔴 Row tap and ✓ tap fire **different** callbacks | The core mis-tap risk (§4a.1) — assert they are not wired to the same handler |
 | C4 | 🔴 Duplicate-preset suppression | Outstanding intent with `preset_id` X → preset X absent from the list below (§4a.2) |
 | C5 | Outstanding intent with a *custom* (non-preset) text | No suppression; all presets still render |
@@ -631,7 +711,7 @@ The whole of §4c.1 lives or dies here. Build a **real v2 DB file** (as
 | E1 | 🔴 Declare intent, lock, unlock **within** the staleness floor | **No prompt.** `skip_reason='overlay_active'`. This is the "absurd case" the floor exists to kill |
 | E2 | Unlock just **after** the staleness floor | Prompt appears |
 | E3 | 🔴 Prompt shown, continue, unlock again immediately | **No prompt** (re-ask backoff). Bubble untouched |
-| E4 | 🔴 **Unlock burst** — 4 unlocks within 90s, intent stale | Exactly **one** prompt, not four. This is the backoff's actual job (§5) |
+| E4 | 🔴 **Unlock burst** — 4 unlocks within 90s, intent stale, first one answered with Continue | Exactly **one** prompt, not four (unanswered ones repeat, see update log). This is the backoff's actual job (§5) |
 | E4b | Unlock repeatedly across a long session at >2 min intervals | A prompt each time, by design. Count them and record the number — this is the input to the §11j "is 2 min too chatty" question, not a pass/fail |
 | E5 | 🔴 Backoff survives a process restart | Force-stop mid-session, unlock immediately → still suppressed if within 2 min of the last ask (derived from `unlock_log`, not in-memory state, §5) |
 | E6 | New intent declared → gates re-anchor | Staleness measures from the **new** intent's `declared_at`; the old intent's asks don't suppress the new one |

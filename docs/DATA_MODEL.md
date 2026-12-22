@@ -32,7 +32,7 @@ erDiagram
         string kind           "intent | no_intent"
         string source         "preset | custom | null"
         string text           "snapshot of the label as chosen"
-        string status         "open | done | abandoned"
+        string status         "open | done | abandoned | lost"
         int    declared_at    "ms epoch UTC, INDEXED"
         int    completed_at   "ms epoch UTC, INDEXED"
     }
@@ -84,9 +84,9 @@ write path structurally intact.
 
 Because the intent row is written at *declaration* time, the background isolate
 resolves the link with a stateless lookup: **the most recent `unlock_log` row with
-`prompt_shown=1`.** Unambiguous by construction — while a prompt is showing,
-subsequent unlocks are skipped as `overlay_active`, so two prompted unlocks are never
-adjacent. Survives process death and holds no state.
+`prompt_shown=1`.** Unambiguous by construction — a declaration can only come from the
+capture screen currently showing, and that screen's unlock is the latest prompted one.
+Survives process death and holds no state.
 
 Nullable. A null means "unresolvable," never a broken join.
 
@@ -94,7 +94,18 @@ Nullable. A null means "unresolvable," never a broken join.
 
 Rows are created with `status='open'` at declaration and updated to `done` at
 dismissal. On background-engine start, any lingering `open` rows are swept to
-`abandoned` — a restart means the bubble is gone.
+`lost` — a restart means the bubble is gone. `abandoned` means the **user**
+consciously moved on to a new intent while this one was open (the
+outstanding-intent prompt's replace path, `markIntentAbandoned`).
+
+**Schema v3 renamed these (2026-12-04).** Before v3 the sweep wrote `abandoned`;
+the v3 migration rewrote every such row to `lost`, so inside the DB the two
+meanings never mix. **CSV exports made before the v3 cutover still say
+`abandoned` for what is now `lost`** — e.g. `why_did_i_unlock_export_2026-08-15`.
+Don't pool pre- and post-v3 exports on `status` without remapping. Rationale:
+`docs/erd/outstanding-intent-prompt-2026-08-15.md` §4c. Home's donut shows the two
+as separate slices (**Abandoned** and **Lost**) — never pooled, since one is a user
+decision and the other is app reliability.
 
 This exists for three reasons: it stops losing intents interrupted by reboot or an OEM
 kill (previously discarded entirely); it gives the completed-vs-abandoned distinction
@@ -170,7 +181,8 @@ is always valid regardless of whether presets have arrived yet.
 | `prompts_disabled` | master toggle off | common if used |
 | `cooldown` | within the cooldown of the last event | very common |
 | `probability` | random gate missed | very common |
-| `overlay_active` | a capture screen or bubble is already showing | common |
+| `overlay_active` | a capture screen is already showing, or a bubble whose intent is under 2 min old | common |
+| `continue_backoff` | a bubble is showing and the user answered "Still doing X?" within the last 2 min (a prompt closed by locking doesn't count) | common |
 | `no_permission` | overlay permission missing or revoked | rare — and the highest-value row here, because it is silent breakage becoming visible |
 | `invalid_screen_size` | native `getRealMetrics` returned 0×0, or channel args malformed | ~never |
 | `plugin_timeout` | `_withTimeout` fired — a plugin native call didn't return in 5s | ~never |
@@ -192,9 +204,12 @@ wrong at the platform layer.
 | Declared, dismissed | `prompt_shown=1` | `done` |
 | "Just Like That" | `prompt_shown=1` | `no_intent`, `done` |
 | Prompt shown, locked or powered off unanswered | `prompt_shown=1` | none |
-| Declared, restart or OEM kill before dismissing | `prompt_shown=1` | `open` → `abandoned` |
-| Relay fails at dismissal | `prompt_shown=1` | stays `open` → `abandoned` |
-| Bubble live, phone locked and unlocked again | `prompt_shown=0`, `overlay_active` | none (bubble stays) |
+| Declared, restart or OEM kill before dismissing | `prompt_shown=1` | `open` → `lost` |
+| Relay fails at dismissal | `prompt_shown=1` | stays `open` → `lost` |
+| Bubble live, unlocked again, too fresh / asked recently | `prompt_shown=0`, `overlay_active` / `continue_backoff` | none (bubble stays) |
+| "Still doing X?" shown → Continue, or ignored | `prompt_shown=1` | none (row stays `open`) |
+| "Still doing X?" shown → ✓ | `prompt_shown=1` | old row `done` |
+| "Still doing X?" shown → something else declared | `prompt_shown=1` | old row `abandoned`, new row `open` |
 | Unlock while bubble snoozed | `prompt_shown=0`, `snooze_ended` | none (collapsed bubble restored) |
 | Screen wakes without unlocking | no row | none |
 | **Service dead (force-stop / OEM kill)** | **no rows** | none |
@@ -278,12 +293,9 @@ Columns present but unused, so the features below need **no further migration**:
 |---|---|
 | `intent_preset.tier` | Delay-to-reveal prompts — essentials instantly, the rest after a few seconds |
 | `intent_preset.allowed_packages` | App-restricted sessions (`UsageStatsManager`), sequenced after first Play approval |
-| `intent_log.status = 'open'` | Multi-intent prompting — showing outstanding work on a later unlock |
 
-`overlay_active` is retained as a distinct `skip_reason` value even though multi-intent
-will eventually stop producing it. Old rows stay interpretable: they simply cease to
-appear, and analysis buckets by date. No backfill, no migration, no row ever becomes
-retroactively wrong.
+`overlay_active` narrowed when the outstanding-intent prompt shipped: before it, every
+unlock over a live bubble was logged this way. Compare across that release by date.
 
 ## 11. Quiet hours
 
@@ -312,8 +324,10 @@ overnight one.
 |---|---|
 | 1 | `intent_log` only (Sprint 3) |
 | 2 | `unlock_log`; `intent_log` + `status`, `unlock_id`, `preset_id`; `idx_declared_at`; `intent_preset` + seed. All additive. |
+| 3 | `status` value `lost`; **every existing `abandoned` row rewritten to `lost`** (the one non-additive step so far — deliberate, see §4 `status`); `idx_status`. |
 
-Planned: v3 adds `intent_log.timer_duration_ms` with the timer feature.
+Planned: v4 adds `intent_log.timer_duration_ms` with the timer feature (was
+"v3" before the outstanding-intent work claimed that number).
 
 **A clean `flutter test` does not prove a schema change works on-device.** The
 `PRAGMA journal_mode=WAL` bug (`ARCHITECTURE.md` §5) passed every desktop test and
