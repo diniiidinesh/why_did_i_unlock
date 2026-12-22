@@ -406,8 +406,8 @@ real windows, focus, timing. "Stale" = declared more than 2 minutes ago.
 | 113 | Stale intent, unlock → tap **✓** | ❌ | Row disappears, screen stays, bubble gone. Declare something new: one bubble. History shows the old one done. |
 | 114 | Stale intent, unlock → tap another preset; repeat with typed text | ❌ | One bubble, new text. Home donut: Abandoned +1. |
 | 115 | Stale intent, unlock → **Just Like That** | ❌ | Old bubble returns. |
-| 116 | Stale intent, unlock → lock without answering, unlock again | ❌ | Bubble is back, no second prompt within 2 min. |
-| 117 | 4 unlocks inside 90s with a stale intent | ❌ | Exactly one prompt. |
+| 116 | Stale intent, unlock → lock without answering, unlock again (both slowly and as fast as possible) | ❌ | The "Still doing" screen appears again, every time, until you answer it. Then tap the pill, lock, unlock: bubble only, for 2 min. |
+| 117 | Stale intent, unlock → tap the pill, then 3 more unlocks inside 90s | ❌ | No further prompt. |
 | 118 | Fast lock/unlock 5+ times while the prompt is up; then rotate while it is up | ❌ | Never two windows, never a frozen screen, and prompts still appear afterwards. |
 | 119 | Open Beacon from the launcher, then repeat 112 | ❌ | Same result (guards the plugin messenger hijack). |
 | 120 | Prompts off, then quiet hours on, with a stale intent | ❌ | No prompt in either. |

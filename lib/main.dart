@@ -358,6 +358,19 @@ String? _bubbleClientId;
 /// and the bubble → "Still doing X?" switch ([_askAboutOutstandingIntent]).
 bool _overlayTransitioning = false;
 
+/// Intent whose "Still doing X?" was last closed by a lock, unanswered. The
+/// next unlock asks again straight away: the re-ask backoff is for questions
+/// the user answered, not ones they never got to. In-memory is enough, since
+/// an engine restart sweeps the intent to `lost` anyway.
+String? _unansweredAskClientId;
+
+/// Pending while the overlay isolate reacts to a lock with the capture screen
+/// up (closing it, or swapping it back to a bubble). An unlock waits for it:
+/// deciding earlier would see a window that is about to go away and skip the
+/// prompt, or open one in the middle of the overlay's own close+reopen.
+/// Completed by `lockHandled`.
+Completer<void>? _lockHandling;
+
 /// Last true display size from native unlock / [onOrientationChanged].
 /// Used for drag-end snap — overlay [PlatformDispatcher.displays] often stays
 /// on the *portrait* width after rotate, so left dock computed as ~359dp and
@@ -593,6 +606,9 @@ Future<void> _snapBubbleToEdge({
       screenHeightDp: screenH,
       resetY: resetY,
     );
+    // The bubble may have been swapped for the capture screen meanwhile, and
+    // moving that would push a full-screen window off the display.
+    if (_overlayTransitioning || _activeOverlayKind != _ActiveOverlayKind.bubble) return;
     final moved = await _withTimeout(
       'moveOverlay()',
       FlutterOverlayWindow.moveOverlay(OverlayPosition(x, y)),
@@ -698,6 +714,8 @@ void _signalLockToOverlay() {
     debugPrint('⚠️ Could not find lock-signal port — overlay not active/registered?');
     return;
   }
+  // A live bubble ignores the signal, so there is nothing to wait for.
+  if (_activeOverlayKind == _ActiveOverlayKind.capture) _lockHandling ??= Completer<void>();
   port.send(true);
 }
 
@@ -872,6 +890,12 @@ void backgroundMain() {
         _bubbleClientId = map['clientId'] as String?;
         debugPrint('🫧 Overlay kind=bubble (showing)');
         unawaited(ProblemReportLog.recordBreadcrumb('background', 'bubble showing'));
+        return;
+      }
+      if (map['type'] == 'lockHandled') {
+        _unansweredAskClientId = map['unansweredClientId'] as String? ?? _unansweredAskClientId;
+        _lockHandling?.complete();
+        _lockHandling = null;
         return;
       }
       // Ad-hoc one-line notes from the OVERLAY isolate, which has no plugins
@@ -1231,6 +1255,15 @@ Future<void> _showCaptureScreen(int screenWidth, int screenHeight) async {
     return;
   }
 
+  // Unlocked before the previous lock was fully handled — see [_lockHandling].
+  // Null on every ordinary unlock, so this adds nothing to the hot path.
+  final lockHandling = _lockHandling;
+  if (lockHandling != null) {
+    await _withTimeout('lock handling', lockHandling.future);
+    // Timed out: stop waiting for good rather than delaying every unlock.
+    if (identical(_lockHandling, lockHandling)) _lockHandling = null;
+  }
+
   // Self-tracked instead of FlutterOverlayWindow.isActive() — that plugin
   // call was found (on-device, 2026-07-22) to hang in native code in a way
   // even a Dart-level .timeout() couldn't catch, once the app had been
@@ -1334,7 +1367,7 @@ Future<SkipReason?> _askAboutOutstandingIntent(
     switch (decideOutstandingPrompt(
       now: unlockedAt,
       declaredAt: intent.declaredAt,
-      lastAskedAt: askedAt.at,
+      lastAskedAt: _unansweredAskClientId == clientId ? null : askedAt.at,
       probability: probability,
     )) {
       case OutstandingPromptDecision.tooFresh:
@@ -1359,7 +1392,9 @@ Future<SkipReason?> _askAboutOutstandingIntent(
       await _closeOverlayWindow('ask outstanding');
       overlayPort.send({'type': 'askOutstanding', 'intent': _outstandingFromEvent(intent).toMessage()});
       final shown = await _presentCaptureOverlay(screenWidth, screenHeight, manual: false);
-      return shown ? null : SkipReason.pluginTimeout;
+      if (!shown) return SkipReason.pluginTimeout;
+      _unansweredAskClientId = null;
+      return null;
     } finally {
       _overlayTransitioning = false;
     }
@@ -2003,7 +2038,22 @@ class _OverlayRootState extends State<OverlayRoot> {
   /// Exception: with an outstanding intent on screen, walking away leaves that
   /// intent open, so its bubble comes back instead of the screen just closing.
   /// Otherwise an ignored question would silently cost the user their bubble.
+  /// The next unlock asks again (see [_unansweredAskClientId]).
+  ///
+  /// Always ends with `lockHandled`, whatever happened: background holds the
+  /// next unlock until it arrives (see [_lockHandling]).
   Future<void> _handleLockSignal() async {
+    final unanswered = _mode == _OverlayMode.capture && _outstandingIntents.isNotEmpty
+        ? _outstandingIntents.first.clientId
+        : null;
+    try {
+      await _closeCaptureOnLock();
+    } finally {
+      _sendToBackground({'type': 'lockHandled', 'unansweredClientId': unanswered});
+    }
+  }
+
+  Future<void> _closeCaptureOnLock() async {
     if (_mode != _OverlayMode.capture) {
       debugPrint('🔒 Overlay: lock signal ignored — bubble is live, staying up');
       return;

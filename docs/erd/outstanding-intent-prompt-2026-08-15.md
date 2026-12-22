@@ -16,6 +16,14 @@
   is a caption above it, outside the pill; ✓ is a separate 48dp circle with a
   16dp gap. Behaviour unchanged: pill = continue, ✓ = done and stay for a new
   intent, any other choice = old intent `abandoned`, empty space = nothing.
+- **2026-12-22** — **Re-ask backoff now counts answered asks only** (found by
+  Dinesh on-device). Locking with the question still up used to start the 2-min
+  backoff, so the next unlock showed just the bubble. Now an unanswered question
+  is asked again on every unlock until answered; Continue and "Just Like That"
+  still start the backoff. **Changes §5's re-ask gate, E4** (one prompt per
+  burst only once answered). Also fixed: an unlock arriving before the lock had
+  been handled skipped the prompt, with or without an outstanding intent;
+  it now waits for the overlay's `lockHandled` message.
 - **2026-12-22** — **§10 steps 3–8 built** (relay, row, handlers, triage,
   breadcrumbs). Row widget in `lib/outstanding_intent_row.dart`; policy in
   `lib/prompt_policy.dart` (`outstandingPromptInterval`,
@@ -700,7 +708,7 @@ The whole of §4c.1 lives or dies here. Build a **real v2 DB file** (as
 | E1 | 🔴 Declare intent, lock, unlock **within** the staleness floor | **No prompt.** `skip_reason='overlay_active'`. This is the "absurd case" the floor exists to kill |
 | E2 | Unlock just **after** the staleness floor | Prompt appears |
 | E3 | 🔴 Prompt shown, continue, unlock again immediately | **No prompt** (re-ask backoff). Bubble untouched |
-| E4 | 🔴 **Unlock burst** — 4 unlocks within 90s, intent stale | Exactly **one** prompt, not four. This is the backoff's actual job (§5) |
+| E4 | 🔴 **Unlock burst** — 4 unlocks within 90s, intent stale, first one answered with Continue | Exactly **one** prompt, not four (unanswered ones repeat, see update log). This is the backoff's actual job (§5) |
 | E4b | Unlock repeatedly across a long session at >2 min intervals | A prompt each time, by design. Count them and record the number — this is the input to the §11j "is 2 min too chatty" question, not a pass/fail |
 | E5 | 🔴 Backoff survives a process restart | Force-stop mid-session, unlock immediately → still suppressed if within 2 min of the last ask (derived from `unlock_log`, not in-memory state, §5) |
 | E6 | New intent declared → gates re-anchor | Staleness measures from the **new** intent's `declared_at`; the old intent's asks don't suppress the new one |

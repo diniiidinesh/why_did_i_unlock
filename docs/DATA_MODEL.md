@@ -182,7 +182,7 @@ is always valid regardless of whether presets have arrived yet.
 | `cooldown` | within the cooldown of the last event | very common |
 | `probability` | random gate missed | very common |
 | `overlay_active` | a capture screen is already showing, or a bubble whose intent is under 2 min old | common |
-| `continue_backoff` | a bubble is showing and we already asked "Still doing X?" within the last 2 min | common |
+| `continue_backoff` | a bubble is showing and the user answered "Still doing X?" within the last 2 min (a prompt closed by locking doesn't count) | common |
 | `no_permission` | overlay permission missing or revoked | rare — and the highest-value row here, because it is silent breakage becoming visible |
 | `invalid_screen_size` | native `getRealMetrics` returned 0×0, or channel args malformed | ~never |
 | `plugin_timeout` | `_withTimeout` fired — a plugin native call didn't return in 5s | ~never |

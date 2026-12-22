@@ -98,13 +98,17 @@ void main() {
     await settle(tester);
   }
 
-  Future<void> native(WidgetTester tester, String method) async {
+  void send(WidgetTester tester, String method) {
     // Not awaited: the handler's reply only lands once settle() runs.
     tester.binding.defaultBinaryMessenger.handlePlatformMessage(
       'com.whydidiunlock/unlock',
       const StandardMethodCodec().encodeMethodCall(MethodCall(method, {'width': 800, 'height': 600})),
       (_) {},
     );
+  }
+
+  Future<void> native(WidgetTester tester, String method) async {
+    send(tester, method);
     await settle(tester);
   }
 
@@ -239,14 +243,47 @@ void main() {
     expect(tester.widget<BubbleWidget>(find.byType(BubbleWidget)).intentText, 'Order food');
   });
 
-  testWidgets('locking without answering restores the bubble', (tester) async {
+  testWidgets('locking without answering restores the bubble, and the next unlock asks again', (tester) async {
     await start(tester);
     await reachPrompt(tester);
+    // Every unanswered lock, not just the first.
+    for (var i = 0; i < 2; i++) {
+      await lock(tester);
+      expect(find.byType(BubbleWidget), findsOneWidget);
+      expect(await statuses(tester), ['open']);
+      await unlock(tester);
+      expect(find.byType(OutstandingIntentRow), findsOneWidget);
+      expect((await rows(tester, 'unlock_log')).last['prompt_shown'], 1);
+    }
+    // Answering starts the 2-minute quiet period.
+    await tester.tap(pill());
+    await settle(tester);
     await lock(tester);
-    expect(find.byType(BubbleWidget), findsOneWidget);
-    expect(await statuses(tester), ['open']);
     await unlock(tester);
+    expect(find.byType(BubbleWidget), findsOneWidget);
     expect(await lastSkip(tester), 'continue_backoff');
+  });
+
+  testWidgets('unlocking before the lock has been handled still ends on the full-size prompt', (tester) async {
+    await start(tester);
+    await reachPrompt(tester);
+    send(tester, 'onLock');
+    send(tester, 'onUnlock');
+    await settle(tester);
+    expect(find.byType(OutstandingIntentRow), findsOneWidget);
+    expect(calls.last, 'show 800x600');
+    expect(await statuses(tester), ['open']);
+  });
+
+  testWidgets('same for a plain prompt with no outstanding intent', (tester) async {
+    await start(tester);
+    await unlock(tester);
+    calls.clear();
+    send(tester, 'onLock');
+    send(tester, 'onUnlock');
+    await settle(tester);
+    expect(calls, ['close', 'show 800x600']);
+    expect((await rows(tester, 'unlock_log')).last['prompt_shown'], 1);
   });
 
   testWidgets('a fresh intent is left alone', (tester) async {

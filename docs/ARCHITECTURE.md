@@ -246,6 +246,12 @@ screen is showing an outstanding intent, its bubble is restored instead (below).
 in the overlay isolate, not `backgroundMain`, because only the overlay isolate's widget
 state knows which mode it's actually in.
 
+The overlay always finishes with `lockHandled` over `intent_write_port`. An unlock that
+arrives first waits for it (`_lockHandling`, 5s cap), otherwise it would skip because of a
+window that is about to close. `lockHandled` also names the outstanding intent whose
+question went unanswered, so the next unlock asks again instead of hitting the 2-min
+re-ask backoff.
+
 **Partially-typed text survives the close, deliberately.** The capture-screen close path
 does NOT reset `_mode`/`_intentText`/the `TextEditingController` the way `_dismissBubble`
 resets the bubble path. Since the overlay engine's widget tree survives `closeOverlay()`
