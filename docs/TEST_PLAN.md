@@ -402,7 +402,7 @@ real windows, focus, timing. "Stale" = declared more than 2 minutes ago.
 | # | Case | Status | Notes / expected |
 |---|---|---|---|
 | 111 | Declare, lock, unlock within 2 min | ❌ | No prompt, bubble stays. |
-| 112 | Stale intent, unlock → tap the **intent pill** | ❌ | "Still doing · 12 min" caption above a pill that looks like the presets. Tapping empty space first changes nothing. Bubble returns collapsed with the same text. Other apps still take touches and the keyboard. History has no new row. |
+| 112 | Stale intent, unlock → tap the **intent pill** | ❌ | "Still doing", the intent pill and ✓ on one line. Also try a long typed intent: cut with "…", ✓ still in place. Tapping empty space first changes nothing. Bubble returns collapsed with the same text. Other apps still take touches and the keyboard. History has no new row. |
 | 113 | Stale intent, unlock → tap **✓** | ❌ | Row disappears, screen stays, bubble gone. Declare something new: one bubble. History shows the old one done. |
 | 114 | Stale intent, unlock → tap another preset; repeat with typed text | ❌ | One bubble, new text. Home donut: Abandoned +1. |
 | 115 | Stale intent, unlock → **Just Like That** | ❌ | Old bubble returns. |

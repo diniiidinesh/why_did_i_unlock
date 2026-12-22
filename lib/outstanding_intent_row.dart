@@ -54,12 +54,13 @@ String formatElapsed(Duration elapsed) {
   return rest == 0 || hours >= 24 ? '$hours hr' : '$hours hr $rest min';
 }
 
-/// The open intent, above the presets: a "Still doing · 12 min" caption, then
-/// the intent as the same [PresetPill] used below it, then a ✓.
+/// The open intent, above the presets, on one line: "Still doing", the intent
+/// as a [PresetPill], then ✓ — all one pill high.
 ///
-/// Continue (pill) and Done (✓) are separate widgets with a real gap: Done is
-/// destructive and has no undo, Continue is cheap
-/// (docs/erd/outstanding-intent-prompt-2026-08-15.md §4a.1).
+/// The intent gives way first (one line, ellipsized); the label and ✓ never
+/// shrink, wrap or move. Continue (pill) and Done (✓) are separate buttons, and
+/// ✓ is outlined rather than solid, because Done has no undo.
+/// Spec and edge cases: docs/erd/still-doing-row-design-2026-12-22.md.
 class OutstandingIntentRow extends StatelessWidget {
   final OutstandingIntent intent;
   final VoidCallback onContinue;
@@ -76,52 +77,65 @@ class OutstandingIntentRow extends StatelessWidget {
     this.now,
   });
 
+  /// Drawn at pill height; the touch area around it is Android's 48dp minimum.
+  static const double _doneSize = 44;
   static const double _doneTarget = 48;
-  static const double _gap = 16;
+
+  /// Same as the spacing between presets.
+  static const double _gap = 12;
+
+  /// Above this font scale one line would leave only a few letters of the
+  /// intent, so the label moves above the pill.
+  static const double _maxOneLineTextScale = 1.3;
 
   @override
   Widget build(BuildContext context) {
     final elapsed = formatElapsed((now ?? DateTime.now()).difference(intent.declaredAt));
-    return Column(
+    final stacked = MediaQuery.textScalerOf(context).scale(14) / 14 > _maxOneLineTextScale + 0.001;
+    // Spoken as part of the pill's own label instead.
+    const label = ExcludeSemantics(
+      child: Text('Still doing', maxLines: 1, style: TextStyle(color: Colors.white70, fontSize: 14)),
+    );
+    final row = Row(
+      mainAxisAlignment: MainAxisAlignment.center,
       children: [
-        ExcludeSemantics(
-          child: Text('Still doing · $elapsed', style: const TextStyle(color: Colors.white60, fontSize: 13)),
+        if (!stacked) ...[label, const SizedBox(width: _gap)],
+        Flexible(
+          child: Semantics(
+            button: true,
+            label: 'Continue: ${intent.text}, $elapsed',
+            excludeSemantics: true,
+            onTap: onContinue,
+            child: PresetPill(label: intent.text, onTap: onContinue, maxLines: 1, active: true),
+          ),
         ),
-        const SizedBox(height: 8),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Flexible(
-              child: Semantics(
-                button: true,
-                label: 'Continue: ${intent.text}, $elapsed',
-                excludeSemantics: true,
-                onTap: onContinue,
-                child: PresetPill(label: intent.text, onTap: onContinue, maxLines: 2),
-              ),
-            ),
-            const SizedBox(width: _gap),
-            Semantics(
-              button: true,
-              label: 'Mark ${intent.text} done',
-              excludeSemantics: true,
-              onTap: onResolve,
-              child: Material(
-                color: BeaconColors.amber,
-                shape: const CircleBorder(),
-                child: InkWell(
-                  onTap: onResolve,
-                  customBorder: const CircleBorder(),
-                  child: const SizedBox.square(
-                    dimension: _doneTarget,
-                    child: Icon(Icons.check, color: BeaconColors.onAmber, size: 24),
+        const SizedBox(width: _gap - (_doneTarget - _doneSize) / 2),
+        Semantics(
+          button: true,
+          label: 'Mark ${intent.text} done',
+          excludeSemantics: true,
+          onTap: onResolve,
+          child: InkResponse(
+            onTap: onResolve,
+            radius: _doneTarget / 2,
+            child: SizedBox.square(
+              dimension: _doneTarget,
+              child: Center(
+                child: Container(
+                  width: _doneSize,
+                  height: _doneSize,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    border: Border.all(color: BeaconColors.amber, width: 1.25),
                   ),
+                  child: const Icon(Icons.check, color: BeaconColors.amber, size: 22),
                 ),
               ),
             ),
-          ],
+          ),
         ),
       ],
     );
+    return stacked ? Column(children: [label, const SizedBox(height: 8), row]) : row;
   }
 }

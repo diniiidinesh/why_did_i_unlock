@@ -8,6 +8,9 @@
 
 ## Update log
 
+- **2026-12-22 (final look)** — Row is now one line, label → pill → outlined ✓,
+  with elapsed time spoken but not drawn (settles §9.3 for now). Spec:
+  `still-doing-row-design-2026-12-22.md`. Supersedes the entry below.
 - **2026-12-22 (later)** — **Row restyled (Dinesh), supersedes the §4a sketch.**
   The intent is now the same `PresetPill` as the presets; "Still doing · 12 min"
   is a caption above it, outside the pill; ✓ is a separate 48dp circle with a

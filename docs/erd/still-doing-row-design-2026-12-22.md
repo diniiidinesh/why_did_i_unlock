@@ -1,8 +1,9 @@
 # "Still doing" row — design
 
-> **Status: proposed, not built.** Waiting on Dinesh. Only the look changes; what
+> **Status: approved and built 2026-12-22**, all three decisions as recommended; phone
+> check pending. Only the look changes; what
 > each tap does stays as in `outstanding-intent-prompt-2026-08-15.md`.
-> Pictures are rendered from a throwaway prototype, not mocked by hand.
+> Pictures are rendered from the prototype this was built from.
 
 ## The design
 
@@ -41,13 +42,13 @@ matters more. Screen readers still announce it.
 | All presets turned off | Row, "Just Like That" and typing still work. |
 | Screen reader | Two actions: "Continue: *full text*, 12 min" and "Mark *full text* done". Never the cut text. |
 
-## Decisions for Dinesh
+## Decisions (all approved by Dinesh)
 
 1. **Remove "12 min"?** Recommended: yes. Keeping it means a second line or a shorter name.
 2. **Outlined ✓ instead of solid amber?** Recommended: yes, to reduce accidental "done" taps.
 3. **Label moves above the pill above 130% font size?** Recommended: yes.
 
-## When approved
+## Where it lives
 
-Change `lib/outstanding_intent_row.dart` only. Add a test per row of the table above that
-can be automated, then check on the phone with `docs/TEST_PLAN.md` 112, 113 and 121.
+`lib/outstanding_intent_row.dart`, plus an `active` fill on `lib/preset_pill.dart`.
+Tests: `test/outstanding_intent_row_test.dart`. On the phone: `docs/TEST_PLAN.md` 112, 113 and 121.

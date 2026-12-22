@@ -82,13 +82,15 @@ void main() {
       intents: [_intent('Order food', presetId: 5)],
       size: const Size(412, 892),
     );
-    expect(find.text('Still doing · 12 min'), findsOneWidget);
+    expect(find.text('Still doing'), findsOneWidget);
 
-    final targets = find.descendant(of: find.byType(OutstandingIntentRow), matching: find.byType(InkWell));
-    final row = tester.getRect(targets.at(0));
-    final tick = tester.getRect(targets.at(1));
-    expect(tick.left - row.right, greaterThanOrEqualTo(16));
-    expect(tick.shortestSide, greaterThanOrEqualTo(48));
+    final row = tester.getRect(find.widgetWithText(PresetPill, 'Order food'));
+    final tick = tester.getRect(find.descendant(
+      of: find.byType(OutstandingIntentRow),
+      matching: find.byType(InkResponse).last,
+    ));
+    expect(tick.left - row.right, 10); // 12dp to the drawn circle
+    expect(tick.size, const Size(48, 48));
 
     // The far edge of the row, right beside the tick, still means continue.
     await tester.tapAt(row.centerRight - const Offset(4, 0));
@@ -105,19 +107,59 @@ void main() {
     );
     await tester.tapAt(const Offset(200, 100)); // empty space
     await tester.tap(find.text('What are you unlocking for?'));
-    await tester.tap(find.text('Still doing · 12 min'));
+    await tester.tap(find.text('Still doing'));
     expect(events, isEmpty);
   });
 
-  testWidgets('the intent is a pill like the presets, label outside it', (tester) async {
+  Finder pill() => find.descendant(of: find.byType(OutstandingIntentRow), matching: find.byType(PresetPill));
+
+  testWidgets('label, pill and tick share one line at preset-pill height', (tester) async {
     await _pump(tester, intents: [_intent('Order food', presetId: 5)], size: const Size(412, 892));
-    final pill = find.widgetWithText(PresetPill, 'Order food');
-    expect(pill, findsOneWidget);
-    expect(find.descendant(of: pill, matching: find.textContaining('Still doing')), findsNothing);
-    expect(
-      tester.getSize(pill).height,
-      tester.getSize(find.widgetWithText(PresetPill, 'Pay someone')).height,
-    );
+    final row = tester.getRect(pill());
+    final label = tester.getRect(find.text('Still doing'));
+    final tick = tester.getRect(find.byIcon(Icons.check));
+    expect(find.descendant(of: pill(), matching: find.text('Still doing')), findsNothing);
+    expect(label.center.dy, moreOrLessEquals(row.center.dy, epsilon: 1));
+    expect(tick.center.dy, moreOrLessEquals(row.center.dy, epsilon: 1));
+    expect(label.right, lessThan(row.left));
+    expect(row.right, lessThan(tick.left));
+    expect(row.height, tester.getSize(find.widgetWithText(PresetPill, 'Pay someone')).height);
+  });
+
+  for (final text in ['Go', 'Find the train tickets Mum sent and forward them', 'x' * 100, 'खाना ऑर्डर करो 🍕🍕']) {
+    testWidgets('label and tick keep their size for "${text.characters.take(12)}"', (tester) async {
+      await _pump(tester, intents: [_intent('Order food')], size: const Size(412, 892));
+      final labelSize = tester.getSize(find.text('Still doing'));
+      final pillHeight = tester.getSize(pill()).height;
+
+      await _pump(tester, intents: [_intent(text)], size: const Size(412, 892));
+      expect(tester.takeException(), isNull);
+      expect(tester.getSize(find.text('Still doing')), labelSize);
+      expect(tester.getSize(pill()).height, pillHeight);
+      expect(tester.getSize(pill()).width, greaterThanOrEqualTo(64));
+      expect(tester.getRect(find.byIcon(Icons.check)).right, lessThan(412 - 24));
+    });
+  }
+
+  testWidgets('label stays inline at 130% font size and moves above beyond it', (tester) async {
+    await _pump(tester, intents: [_intent('Order food')], size: const Size(412, 892), textScale: 1.3);
+    expect(tester.getRect(find.text('Still doing')).right, lessThan(tester.getRect(pill()).left));
+    await _pump(tester, intents: [_intent('Order food')], size: const Size(412, 892), textScale: 1.5);
+    expect(tester.getRect(find.text('Still doing')).bottom, lessThanOrEqualTo(tester.getRect(pill()).top));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('order mirrors in a right-to-left locale', (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      home: Directionality(
+        textDirection: TextDirection.rtl,
+        child: Scaffold(
+          body: OutstandingIntentRow(intent: _intent('Order food'), onContinue: () {}, onResolve: () {}),
+        ),
+      ),
+    ));
+    expect(tester.getRect(find.byIcon(Icons.check)).right, lessThan(tester.getRect(pill()).left));
+    expect(tester.getRect(find.text('Still doing')).left, greaterThan(tester.getRect(pill()).right));
   });
 
   testWidgets('screen reader gets two distinct actions', (tester) async {
