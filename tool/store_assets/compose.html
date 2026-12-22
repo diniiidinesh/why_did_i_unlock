@@ -1,0 +1,71 @@
+<!doctype html><meta charset="utf-8">
+<style>
+@font-face{font-family:Gab;src:url(fonts/gabarito-latin-wght-normal.woff2);font-weight:400 900}
+:root{--navy:#101a33;--navy2:#1b2a52;--amber:#ffb300;--amber2:#ff9a1f;--ink:#17130a}
+*{box-sizing:border-box;margin:0}body{background:#666;display:flex;flex-wrap:wrap;gap:40px;padding:40px;width:4600px}
+.s{position:relative;width:1080px;height:1920px;overflow:hidden;font-family:Gab;flex:none}
+.n{background:linear-gradient(180deg,var(--navy2),var(--navy) 62%);color:#fff}
+.a{background:linear-gradient(170deg,#ffc02e,var(--amber) 40%,var(--amber2));color:var(--ink)}
+h1{position:absolute;left:76px;top:104px;width:960px;font-weight:800;font-size:142px;line-height:.98;letter-spacing:-.025em;z-index:5}
+h1.xl{font-size:206px;line-height:.93;letter-spacing:-.035em;top:96px}
+.beam{position:absolute;inset:0;background:linear-gradient(var(--dir,0deg),#ffb300,#ff9a1f)}
+/* a UI panel: a window onto the real render, no device hardware */
+.u{position:absolute;left:76px;width:928px;overflow:hidden;border-radius:64px;box-shadow:0 40px 90px #0006}
+.u img{position:absolute;display:block}
+.c{background:#000;padding:26px 0}.c div{position:relative;overflow:hidden}
+/* the bubble is 60% glass, so give it something dark to sit on */
+.pill{position:absolute;background:#141d33;border-radius:999px;line-height:0;box-shadow:0 .5em 1em #0007}
+.pill img{width:100%}
+</style>
+
+<div class="s a" id="01-unlock-with-a-reason">
+  <h1 class="xl">Unlock<br>with a<br>reason.</h1>
+  <div class="u" style="top:770px;height:1300px"><img src="ui/capture.png" style="width:928px;top:-858px"></div>
+</div>
+
+<div class="s n" id="02-the-feed-cant-bury-it">
+  <h1>The feed<br>can’t bury it.</h1>
+  <div class="u" style="left:76px;top:470px;width:1004px;height:1600px;border-radius:64px 0 0 0"><img src="ui/feed_expanded.png" style="width:1004px;top:-205px"></div>
+</div>
+
+<div class="s a" id="03-app-after-app-it-stays">
+  <h1>App after<br>app, it stays.</h1>
+  <div class="u" style="left:0;top:470px;width:340px;height:1500px;border-radius:0 48px 0 0"><img src="ui/feed_collapsed.png" style="width:1300px;top:-712px"></div>
+  <div class="u" style="left:370px;top:470px;width:340px;height:1500px;border-radius:48px 48px 0 0"><img src="ui/shop_collapsed.png" style="width:1300px;top:-712px"></div>
+  <div class="u" style="left:740px;top:470px;width:340px;height:1500px;border-radius:48px 0 0 0"><img src="ui/clip_collapsed.png" style="width:1300px;top:-712px"></div>
+</div>
+
+<div class="s n" id="04-did-it-tap-done">
+  <div class="beam" style="clip-path:polygon(88% 42%,-120% 104%,190% 104%)"></div>
+  <h1 class="xl">Did it?<br>Tap Done.</h1>
+  <div class="pill" style="left:40px;top:740px;width:1000px;font-size:80px"><img src="ui/pill_check.png"></div>
+  <h1 style="top:auto;bottom:120px;color:var(--ink)">Not yet?<br>Snooze it for<br>10 minutes.</h1>
+</div>
+
+<div class="s a" id="05-no-reason-say-so">
+  <h1 class="xl">No<br>reason?<br>Say so.</h1>
+  <div class="u" style="top:820px;height:850px"><img src="ui/capture.png" style="width:1450px;top:-1918px;left:-261px"></div>
+</div>
+
+<div class="s n" id="06-see-how-often-you-meant-it">
+  <h1>See how often<br>you meant it.</h1>
+  <div class="u" style="top:470px;height:1600px"><img src="ui/home.png" style="width:928px;top:-556px"></div>
+</div>
+
+<div class="s a" id="07-quiet-when-you-want-it">
+  <h1>Quiet when<br>you want it.</h1>
+  <div class="u c" style="top:470px"><div style="height:418px"><img src="ui/settings.png" style="width:928px;top:-1330px"></div></div>
+  <div class="u c" style="top:968px"><div style="height:362px"><img src="ui/settings.png" style="width:928px;top:-516px"></div></div>
+  <div class="u c" style="top:1410px"><div style="height:362px"><img src="ui/settings.png" style="width:928px;top:-926px"></div></div>
+</div>
+
+<div class="s n" id="08-it-all-stays-on-your-phone">
+  <h1 class="xl" style="font-size:180px">It all stays<br>on your<br>phone.</h1>
+  <div class="u" style="top:700px;height:1300px"><img src="ui/settings.png" style="width:928px;top:-1900px"></div>
+</div>
+
+<div class="s" id="feature-graphic" style="width:1024px;height:500px;background:linear-gradient(90deg,#263c78,#1b2a52)">
+  <div class="beam" style="--dir:90deg;clip-path:polygon(33% 50%,96% -40%,104% -40%,104% 140%,96% 140%)"></div>
+  <div class="pill" style="left:56px;top:206px;width:400px;font-size:26px"><img src="ui/pill_book.png"></div>
+  <h1 style="left:500px;top:130px;width:500px;font-size:84px;line-height:.95;color:var(--ink)">Remember<br>why you<br>unlocked.</h1>
+</div>

@@ -365,6 +365,21 @@ not "screenshots of the app." Crop/export to exact size.
 **Icon (512×512):** Amber mark OK for closed test; can replace later (listing
 asset anytime; launcher icon needs a new build).
 
+### Store artwork v2 (2026-12-22): built, not yet uploaded
+
+`assets/store/`: eight 2160×3840 screenshots (numbered in upload order) and the
+1024×500 feature graphic. Rebuild with `tool/store_assets/build.sh`.
+
+- **Beacon UI is the real widgets**, rendered from `lib/` by
+  `tool/store_assets/render_ui_test.dart`, not redrawn. Re-run it after a UI
+  change so the listing keeps matching the app.
+- **The apps behind the bubble are drawn stand-ins** (no third-party logos or
+  personal content). These are renders, not device captures, so they depart from
+  the "real captures required" brief above.
+- Home stats reuse the totals already public in the v1 listing screenshot
+  (262 unlocks, 161 prompts, 145 outcomes).
+- Replaces the v1 feature graphic, which showed an unshipped "for 10m" timer.
+
 ### Shot list for Dinesh (when capturing)
 
 1. Fresh unlock → capture screen (release build).
